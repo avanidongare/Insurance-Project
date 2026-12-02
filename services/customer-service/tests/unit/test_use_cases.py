@@ -1,5 +1,7 @@
 """Application-layer tests with in-memory fakes (no DB, no HTTP) — test-scenarios #8, #9."""
 
+from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
+
 from datetime import UTC, date, datetime
 from typing import Self
 

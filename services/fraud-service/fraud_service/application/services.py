@@ -1,5 +1,7 @@
 """Use cases for fraud-service."""
 
+from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
+
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass

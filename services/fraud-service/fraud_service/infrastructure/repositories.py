@@ -1,5 +1,7 @@
 """SQLAlchemy repositories and unit of work."""
 
+from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
+
 import json
 from datetime import datetime
 

@@ -1,5 +1,7 @@
 """Ports implemented by the infrastructure layer."""
 
+from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
+
 from collections.abc import Callable
 from datetime import date, datetime
 from typing import Protocol, Self

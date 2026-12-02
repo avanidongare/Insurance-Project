@@ -1,5 +1,9 @@
 """Ports implemented by the infrastructure layer."""
 
+# ClaimRepository defines a method named ``list``; without postponed evaluation, later ``list[...]`` annotations in
+# that class resolve to the method and fail at import on Python 3.12 (3.14 evaluates annotations lazily).
+from __future__ import annotations
+
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal

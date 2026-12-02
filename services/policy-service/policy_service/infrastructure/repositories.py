@@ -1,5 +1,7 @@
 """SQLAlchemy repositories and unit of work (maps rows <-> domain entities)."""
 
+from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
+
 from datetime import date, datetime
 
 from sqlalchemy import func, select
