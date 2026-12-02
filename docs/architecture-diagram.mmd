@@ -1,0 +1,175 @@
+flowchart LR
+    subgraph USERS["Users"]
+        CUSTOMER["Customer"]
+        ADJUSTER["Adjuster"]
+        ADMIN["Administrator"]
+    end
+
+    subgraph EDGE["Presentation and Edge"]
+        WEB["Vanilla JS SPA<br/>/ web :3000"]
+        PROXY["FastAPI same-origin proxy<br/>GET, POST, PUT, PATCH, DELETE /svc/...<br/>Public /api/v1 paths only"]
+        GATEWAY["Production API Gateway / Ingress<br/>(planned; absent in local compose)"]
+    end
+
+    subgraph AUTH["Identity and Shared Security"]
+        ISSUER["customer-service: JWT issuer"]
+        JWT["HS256 local JWT<br/>iss / aud / sub / role / exp"]
+    end
+
+    subgraph SERVICES["Domain Services"]
+        CUS["customer-service :8001<br/>Customers, credentials, identity"]
+        POL["policy-service :8002<br/>Quotes, policies, policy wordings"]
+        CLM["claim-service :8003<br/>Claim lifecycle, adjudication"]
+        DOC["document-service :8004<br/>Document metadata and file validation"]
+        FRD["fraud-service :8005<br/>Risk assessment and review"]
+        NOT["notification-service :8006<br/>Email, SMS and in-app notifications"]
+    end
+
+    subgraph SYNC["Synchronous Calls"]
+        POLICY_API["Internal policy APIs"]
+        CLAIM_VALIDATE["GET /internal/policies/{id}"]
+        COVERAGE["POST /internal/policy-wordings/search"]
+    end
+
+    subgraph EVENTS["Event Backbone"]
+        MQ["RabbitMQ<br/>topic exchange: insurance.events"]
+        DLQ["DLQ: insurance.events.dlq<br/>3 failed deliveries"]
+        OUTBOX["Per-service transactional outbox"]
+        IDEMPOTENCY["processed_events<br/>Event-id deduplication"]
+    end
+
+    subgraph DATA["Persistent State"]
+        CUSDB[("customer.db")]
+        POLDB[("policy.db")]
+        CLMDB[("claim.db")]
+        DOCDB[("document.db")]
+        FRDDB[("fraud.db")]
+        NOTDB[("notification.db")]
+        FILES[("Local document file store<br/>document.db + data/documents")]
+    end
+
+    subgraph AI["Shared AI Components"]
+        RULES["Deterministic rule backend<br/>default, offline"]
+        CLASSIFY["Claim classification agent"]
+        COVERAGE_AI["Coverage-check RAG agent<br/>BM25 over policy wordings"]
+        DOCAI["Document-validation agent"]
+        FRUDAI["Fraud-detection agent"]
+        CLAUDE["Optional Claude API<br/>ANTHROPIC_API_KEY"]
+    end
+
+    subgraph SHARED["Shared Technical Kernel"]
+        SHARED_LIB["insurance_shared<br/>config, logging, PII redaction, RFC 7807"]
+        SEC_LIB["security: JWT, PBKDF2, Principal"]
+        MSG_LIB["messaging: envelope, outbox, in-memory / RabbitMQ"]
+        DB_LIB["db: SQLAlchemy 2, Decimal, session factory"]
+    end
+
+    subgraph DEPLOY["Local Runtime"]
+        COMPOSE["docker-compose"]
+        VOLUMES["Per-service Docker volumes"]
+        HEALTH["/health liveness + /ready database readiness"]
+    end
+
+    CUSTOMER -->|"HTTPS"| WEB
+    ADJUSTER -->|"HTTPS"| WEB
+    ADMIN -->|"HTTPS"| WEB
+    WEB -->|"same origin /svc/<service>/api/v1"| PROXY
+    PROXY --> CUS
+    PROXY --> POL
+    PROXY --> CLM
+    PROXY --> DOC
+    PROXY --> FRD
+    PROXY --> NOT
+
+    CUSTOMER -.->|"direct local service ports"| GATEWAY
+    ADJUSTER -.->|"planned production route"| GATEWAY
+    ADMIN -.->|"planned production route"| GATEWAY
+    GATEWAY -.-> CUS
+    GATEWAY -.-> POL
+    GATEWAY -.-> CLM
+    GATEWAY -.-> DOC
+    GATEWAY -.-> FRD
+    GATEWAY -.-> NOT
+
+    CUS --- ISSUER
+    ISSUER --- JWT
+    JWT -.->|"Bearer token verification"| CUS
+    JWT -.->|"shared verification config"| POL
+    JWT -.->|"shared verification config"| CLM
+    JWT -.->|"shared verification config"| DOC
+    JWT -.->|"shared verification config"| FRD
+    JWT -.->|"shared verification config"| NOT
+
+    CLM -->|"HTTP 1-hop"| CLAIM_VALIDATE
+    CLAIM_VALIDATE --> POL
+    CLM -->|"HTTP 1-hop"| COVERAGE
+    COVERAGE --> POL
+    POLICY_API -.-> CLAIM_VALIDATE
+    POLICY_API -.-> COVERAGE
+
+    CUS --> CUSDB
+    POL --> POLDB
+    CLM --> CLMDB
+    DOC --> DOCDB
+    DOC --> FILES
+    FRD --> FRDDB
+    NOT --> NOTDB
+
+    CUS -.->|"customer.registered, updated, deactivated"| OUTBOX
+    POL -.->|"policy.purchased, renewed, cancelled, expired"| OUTBOX
+    CLM -.->|"claim.submitted, claim.status_changed"| OUTBOX
+    DOC -.->|"document.uploaded, document.validated"| OUTBOX
+    FRD -.->|"fraud.assessed, fraud.review_completed"| OUTBOX
+    OUTBOX -->|"relay publishes"| MQ
+    MQ -->|"durable topic queues"| IDEMPOTENCY
+    MQ -->|"failed delivery"| DLQ
+
+    MQ -->|"customer.*"| POL
+    MQ -->|"customer.*, policy.*, claim.*, fraud.review_completed"| NOT
+    MQ -->|"policy.cancelled"| CLM
+    MQ -->|"claim.submitted"| DOC
+    MQ -->|"claim.status_changed"| DOC
+    MQ -->|"claim.submitted"| FRD
+    MQ -->|"document.uploaded"| FRD
+    MQ -->|"document.validated"| CLM
+    MQ -->|"fraud.assessed"| CLM
+
+    CLM --> CLASSIFY
+    CLM --> COVERAGE_AI
+    DOC --> DOCAI
+    FRD --> FRUDAI
+    RULES -.-> CLASSIFY
+    RULES -.-> DOCAI
+    RULES -.-> FRUDAI
+    RULES -.-> COVERAGE_AI
+    CLASSIFY -.->|"optional"| CLAUDE
+    DOCAI -.->|"optional"| CLAUDE
+    FRUDAI -.->|"optional"| CLAUDE
+    COVERAGE_AI -.->|"optional"| CLAUDE
+
+    CUS --- SHARED_LIB
+    POL --- SHARED_LIB
+    CLM --- SHARED_LIB
+    DOC --- SHARED_LIB
+    FRD --- SHARED_LIB
+    NOT --- SHARED_LIB
+    SHARED_LIB --- SEC_LIB
+    SHARED_LIB --- MSG_LIB
+    SHARED_LIB --- DB_LIB
+    SEC_LIB --> JWT
+
+    COMPOSE --> CUS
+    COMPOSE --> POL
+    COMPOSE --> CLM
+    COMPOSE --> DOC
+    COMPOSE --> FRD
+    COMPOSE --> NOT
+    COMPOSE --> MQ
+    COMPOSE --> VOLUMES
+    VOLUMES --> CUSDB
+    VOLUMES --> POLDB
+    VOLUMES --> CLMDB
+    VOLUMES --> DOCDB
+    VOLUMES --> FRDDB
+    VOLUMES --> NOTDB
+    SERVICES --> HEALTH

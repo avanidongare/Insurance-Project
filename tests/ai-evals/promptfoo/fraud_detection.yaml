@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# Run:  cd tests/ai-evals/promptfoo && npx promptfoo@latest eval -c fraud_detection.yaml
+description: Fraud Detection Agent — regression suite
+prompts:
+  - "{{input_json}}"
+providers:
+  - id: file://provider.py
+    label: fraud-detection-rules
+    config:
+      component: fraud_detection
+      backend: rules
+tests: file://generated/fraud_detection.yaml
+outputPath: ../reports/promptfoo-fraud_detection.json

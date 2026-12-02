@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+reports/
+data/
+*.db
+*.db-wal
+*.db-shm
+tests/ai-evals/reports/
+.env
+.claude/settings.local.json
+.promptfoo/
+node_modules/
+
+# local secrets
+.env
+.deepeval/

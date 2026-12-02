@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insurance-shared"
+version = "1.0.0"
+description = "Shared technical kernel and AI components for the Motor Insurance Claims Platform"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.7",
+    "email-validator>=2.1",
+    "SQLAlchemy>=2.0",
+    "PyJWT>=2.8",
+    "pika>=1.3",
+]
+
+[project.optional-dependencies]
+claude = ["anthropic>=2.16"]
+foundry = ["anthropic>=2.16", "azure-identity>=1.27"]  # Claude in Microsoft Foundry (Entra ID auth)
+azure-openai = ["openai>=3.62", "azure-identity>=1.27"]  # Azure OpenAI deployments (e.g. GPT-4o)
+azure-blob = ["azure-storage-blob>=12.31", "azure-identity>=1.27"]  # policy wordings in Azure Blob Storage
+
+[tool.setuptools.packages.find]
+include = ["insurance_shared*", "insurance_ai*"]
+
+[tool.setuptools.package-data]
+insurance_ai = ["*/*.md", "*/*.json"]

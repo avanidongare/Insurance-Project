@@ -1,0 +1,9 @@
+# Pinned to the versions the test suite is verified against; audited by pip-audit in CI stage 6.
+fastapi==0.162.5
+starlette==1.10.0
+uvicorn[standard]==0.54.0
+pydantic==2.14.3
+email-validator==2.3.0
+SQLAlchemy==2.1.9
+PyJWT==2.15.1
+pika==1.5.0

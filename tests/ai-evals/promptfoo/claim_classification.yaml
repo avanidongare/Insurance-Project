@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# Run:  cd tests/ai-evals/promptfoo && npx promptfoo@latest eval -c claim_classification.yaml
+# Live model: set backend: claude below (requires ANTHROPIC_API_KEY; costs money).
+description: Claim Classification Agent — regression suite
+prompts:
+  - "{{input_json}}"
+providers:
+  - id: file://provider.py
+    label: claim-classification-rules
+    config:
+      component: claim_classification
+      backend: rules
+tests: file://generated/claim_classification.yaml
+outputPath: ../reports/promptfoo-claim_classification.json

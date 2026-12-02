@@ -1,0 +1,374 @@
+"""Use cases for claim-service. Every public method is one transaction."""
+
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from claim_service import SERVICE_NAME
+from claim_service.application.dto import ClaimFilters, Page, SubmitClaimCommand, TransitionCommand
+from claim_service.application.ports import ClaimClassifier, Clock, CoverageChecker, PolicyGateway, UnitOfWork
+from claim_service.domain.entities import (
+    Claim,
+    Classification,
+    CoverageAssessment,
+    FraudReviewOutcome,
+    HistoryEntry,
+    new_claim_number,
+    new_id,
+)
+from claim_service.domain.errors import ClaimNotFound, CoverageCheckUnavailable, CoverageNotAssessed, DuplicateClaim
+from claim_service.domain.rules import fir_required, is_late_reported, validate_submission
+from insurance_shared.clock import business_date
+from insurance_shared.messaging.envelope import EventEnvelope
+from insurance_shared.security.principal import Principal, Role
+
+logger = logging.getLogger(__name__)
+STAFF = (Role.ADJUSTER, Role.ADMIN)
+
+
+class ClaimApplicationService:
+    def __init__(
+        self,
+        uow_factory: Callable[[], UnitOfWork],
+        policy_gateway: PolicyGateway,
+        classifier: ClaimClassifier | None,
+        clock: Clock,
+        fraud_review_amount_threshold: Decimal = Decimal("100000.00"),
+        coverage_checker: CoverageChecker | None = None,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._policies = policy_gateway
+        self._classifier = classifier
+        self._clock = clock
+        self._fraud_threshold = fraud_review_amount_threshold
+        self._coverage = coverage_checker
+        self._handlers: dict[str, Callable[[EventEnvelope, datetime, UnitOfWork], None]] = {
+            "fraud.assessed": self._on_fraud_assessed,
+            "fraud.review_completed": self._on_fraud_review_completed,
+            "document.validated": self._on_document_validated,
+            "policy.cancelled": self._on_policy_cancelled,
+        }
+
+    @property
+    def consumed_event_types(self) -> list[str]:
+        return sorted(self._handlers)
+
+    # ------------------------------------------------------------------ submission
+    def submit(self, principal: Principal, cmd: SubmitClaimCommand) -> Claim:
+        """FR-CLM-01. CLM-BR-01..08, 13, 16, 18."""
+        now = self._clock()
+        today = business_date(now)
+        policy = validate_submission(
+            self._policies.get_policy(cmd.policy_id),
+            claimant_id=principal.subject,
+            incident_date=cmd.incident_date,
+            amount=cmd.claim_amount,
+            fir_number=cmd.fir_number,
+            today=today,
+        )
+        classification = self._classify(cmd, policy.policy_type)
+        claim_id = new_id()
+        coverage = self._check_coverage_safely(
+            claim_id, cmd.description, classification, policy.policy_type, cmd.claim_amount, now
+        )
+        with self._uow_factory() as uow:
+            if uow.claims.exists_non_rejected(policy.policy_id, cmd.incident_date):
+                raise DuplicateClaim()
+            claim = Claim(
+                id=claim_id,
+                claim_number=new_claim_number(today),
+                customer_id=principal.subject,
+                policy_id=policy.policy_id,
+                policy_number=policy.policy_number,
+                policy_type=policy.policy_type,
+                policy_start_date=policy.start_date,
+                policy_end_date=policy.end_date,
+                sum_insured=policy.sum_insured,
+                vehicle_registration=policy.vehicle_registration,
+                incident_date=cmd.incident_date,
+                incident_time=cmd.incident_time,
+                incident_location=cmd.incident_location,
+                description=cmd.description,
+                claim_amount=cmd.claim_amount,
+                fir_number=cmd.fir_number,
+                has_witness=cmd.has_witness,
+                reported_date=today,
+                late_reported=is_late_reported(cmd.incident_date, today),
+                prior_claims_12m=uow.claims.count_for_customer_since(principal.subject, now - timedelta(days=365)),
+                fir_required=fir_required(cmd.claim_amount),
+                fraud_review_required=cmd.claim_amount > self._fraud_threshold,  # BR-04 (amount part)
+                classification=classification,
+                created_at=now,
+                updated_at=now,
+            )
+            claim.record_submission(principal.subject)
+            uow.claims.add(claim)
+            if coverage is not None:
+                uow.coverage.save(coverage)
+            uow.add_event(
+                EventEnvelope.create("claim.submitted", SERVICE_NAME, self._submitted_data(claim), occurred_at=now)
+            )
+            uow.commit()
+        logger.info(
+            "claim submitted",
+            extra={
+                "event": "claim.submitted",
+                "claim_id": claim.id,
+                "policy_id": claim.policy_id,
+                "category": classification.category if classification else None,
+                "coverage_verdict": coverage.verdict.value if coverage else None,
+            },
+        )
+        return claim
+
+    def _classify(self, cmd: SubmitClaimCommand, policy_type: str) -> Classification | None:
+        """CLM-BR-13: advisory — any classifier failure is logged and ignored (BR-13)."""
+        if self._classifier is None:
+            return None
+        try:
+            return self._classifier.classify(
+                description=cmd.description,
+                amount=cmd.claim_amount,
+                policy_type=policy_type,
+                fir_number=cmd.fir_number,
+            )
+        except Exception:
+            logger.warning("claim classification failed; continuing without AI triage", exc_info=True)
+            return None
+
+    def _check_coverage_safely(
+        self,
+        claim_id: str,
+        description: str,
+        classification: Classification | None,
+        policy_type: str,
+        amount: Decimal,
+        now: datetime,
+    ) -> CoverageAssessment | None:
+        """CLM-BR-24: advisory — a retrieval or agent failure never blocks submission (BR-13)."""
+        if self._coverage is None:
+            return None
+        try:
+            return self._coverage.check(
+                claim_id=claim_id,
+                description=description,
+                category=classification.category if classification else None,
+                policy_type=policy_type,
+                amount=amount,
+                now=now,
+            )
+        except Exception:
+            logger.warning("coverage check failed; claim stored without an assessment", exc_info=True)
+            return None
+
+    @staticmethod
+    def _submitted_data(c: Claim) -> dict:
+        return {
+            "claim_id": c.id,
+            "claim_number": c.claim_number,
+            "customer_id": c.customer_id,
+            "policy_id": c.policy_id,
+            "policy_number": c.policy_number,
+            "policy_type": c.policy_type,
+            "vehicle_registration": c.vehicle_registration,
+            "amount": f"{c.claim_amount:.2f}",
+            "sum_insured": f"{c.sum_insured:.2f}",
+            "policy_start_date": c.policy_start_date.isoformat(),
+            "incident_date": c.incident_date.isoformat(),
+            "incident_time": c.incident_time,
+            "reported_date": c.reported_date.isoformat(),
+            "fir_number": c.fir_number,
+            "has_witness": c.has_witness,
+            "prior_claims_12m": c.prior_claims_12m,
+            "description": c.description,
+            "category": c.classification.category if c.classification else None,
+            "severity": c.classification.severity if c.classification else None,
+        }
+
+    # ------------------------------------------------------------------ reads
+    def list_claims(self, principal: Principal, filters: ClaimFilters, *, limit: int, offset: int) -> Page[Claim]:
+        """CLM-BR-14: customers are always scoped to themselves."""
+        customer_id = principal.subject if principal.role is Role.CUSTOMER else filters.customer_id
+        with self._uow_factory() as uow:
+            items, total = uow.claims.list(
+                customer_id=customer_id,
+                status=filters.status,
+                policy_id=filters.policy_id,
+                fraud_review_required=filters.fraud_review_required,
+                limit=limit,
+                offset=offset,
+            )
+        return Page(items, total, limit, offset)
+
+    def get_claim(self, principal: Principal, claim_id: str) -> Claim:
+        with self._uow_factory() as uow:
+            return self._load_for(uow, principal, claim_id)
+
+    def get_history(self, principal: Principal, claim_id: str) -> list[HistoryEntry]:
+        with self._uow_factory() as uow:
+            self._load_for(uow, principal, claim_id)
+            return uow.claims.history(claim_id)
+
+    # ------------------------------------------------------------------ coverage check (FR-CLM-07)
+    def get_coverage(self, principal: Principal, claim_id: str) -> CoverageAssessment:
+        """CLM-BR-25: staff only; customers are refused at the API (403) and see 404 here."""
+        if principal.role not in STAFF:
+            raise ClaimNotFound()
+        with self._uow_factory() as uow:
+            self._load_for(uow, principal, claim_id)
+            assessment = uow.coverage.get(claim_id)
+        if assessment is None:
+            raise CoverageNotAssessed()
+        return assessment
+
+    def recheck_coverage(self, principal: Principal, claim_id: str) -> CoverageAssessment:
+        """CLM-BR-25: re-run retrieval + agent; on failure keep the previous assessment and report 503."""
+        if principal.role not in STAFF:
+            raise ClaimNotFound()
+        with self._uow_factory() as uow:
+            claim = self._load_for(uow, principal, claim_id)
+        if self._coverage is None:
+            raise CoverageCheckUnavailable()
+        try:
+            assessment = self._coverage.check(
+                claim_id=claim.id,
+                description=claim.description,
+                category=claim.classification.category if claim.classification else None,
+                policy_type=claim.policy_type,
+                amount=claim.claim_amount,
+                now=self._clock(),
+            )
+        except Exception as exc:
+            logger.warning("coverage re-check failed", extra={"claim_id": claim.id}, exc_info=True)
+            raise CoverageCheckUnavailable() from exc
+        with self._uow_factory() as uow:
+            uow.coverage.save(assessment)
+            uow.commit()
+        logger.info(
+            "coverage re-checked",
+            extra={"claim_id": claim.id, "verdict": assessment.verdict.value, "actor_id": principal.subject},
+        )
+        return assessment
+
+    # ------------------------------------------------------------------ adjudication
+    def transition(self, principal: Principal, claim_id: str, cmd: TransitionCommand) -> Claim:
+        """FR-CLM-04 / CLM-BR-09..12. Role (ADJUSTER/ADMIN) is enforced at the API boundary and re-checked here."""
+        if principal.role not in STAFF:
+            raise ClaimNotFound()
+        now = self._clock()
+        with self._uow_factory() as uow:
+            claim = self._load_for(uow, principal, claim_id)
+            previous = claim.transition(
+                cmd.to_status,
+                principal.subject,
+                now,
+                reason=cmd.reason,
+                approved_amount=cmd.approved_amount,
+                settlement_reference=cmd.settlement_reference,
+            )
+            recorded_reason = claim.pending_history[-1].reason  # normalised by the entity
+            uow.claims.save(claim)
+            uow.add_event(
+                EventEnvelope.create(
+                    "claim.status_changed",
+                    SERVICE_NAME,
+                    {
+                        "claim_id": claim.id,
+                        "claim_number": claim.claim_number,
+                        "customer_id": claim.customer_id,
+                        "from_status": previous.value,
+                        "to_status": claim.status.value,
+                        "reason": recorded_reason,
+                        "actor_id": principal.subject,
+                    },
+                    occurred_at=now,
+                )
+            )
+            uow.commit()
+        logger.info(
+            "claim transitioned",
+            extra={
+                "event": "claim.transitioned",
+                "claim_id": claim.id,
+                "from_status": previous.value,
+                "to_status": claim.status.value,
+                "actor_id": principal.subject,
+            },
+        )
+        return claim
+
+    # ------------------------------------------------------------------ consumed events
+    def handle_event(self, event: EventEnvelope) -> bool:
+        """CLM-BR-17: idempotent dispatch. Returns False for duplicates; raises for unknown claims (retry/DLQ)."""
+        handler = self._handlers.get(event.event_type)
+        if handler is None:
+            logger.warning("unexpected event type ignored", extra={"event_type": event.event_type})
+            return False
+        now = self._clock()
+        with self._uow_factory() as uow:
+            if uow.processed_events.exists(event.event_id):
+                logger.info("duplicate event ignored", extra={"event_id": event.event_id})
+                return False
+            handler(event, now, uow)
+            uow.processed_events.add(event.event_id, event.event_type, now)
+            uow.commit()
+        return True
+
+    @staticmethod
+    def _require(uow: UnitOfWork, claim_id: str) -> Claim:
+        claim = uow.claims.get(claim_id)
+        if claim is None:
+            raise ClaimNotFound()
+        return claim
+
+    def _on_fraud_assessed(self, event: EventEnvelope, now: datetime, uow: UnitOfWork) -> None:
+        d = event.data
+        claim = self._require(uow, d["claim_id"])
+        claim.record_fraud_assessment(
+            int(d["risk_score"]),
+            str(d["risk_level"]),
+            list(d.get("flags", [])),
+            bool(d["requires_manual_review"]),
+            event.occurred_at,
+            assessment_version=int(d.get("assessment_version", 1)),
+        )
+        uow.claims.save(claim)
+        logger.info(
+            "fraud assessment recorded",
+            extra={
+                "claim_id": claim.id,
+                "risk_score": claim.fraud_risk_score,
+                "fraud_review_required": claim.fraud_review_required,
+            },
+        )
+
+    def _on_fraud_review_completed(self, event: EventEnvelope, now: datetime, uow: UnitOfWork) -> None:
+        claim = self._require(uow, event.data["claim_id"])
+        claim.record_fraud_review(
+            FraudReviewOutcome(event.data["outcome"]), now, int(event.data.get("assessment_version", 1))
+        )
+        uow.claims.save(claim)
+
+    def _on_document_validated(self, event: EventEnvelope, now: datetime, uow: UnitOfWork) -> None:
+        d = event.data
+        claim = self._require(uow, d["claim_id"])
+        if d.get("doc_type") == "FIR" and d.get("is_valid") is True and not claim.fir_document_received:
+            claim.record_fir_document(now)
+            uow.claims.save(claim)
+
+    def _on_policy_cancelled(self, event: EventEnvelope, now: datetime, uow: UnitOfWork) -> None:
+        for claim in uow.claims.open_for_policy(event.data["policy_id"]):
+            if claim.mark_policy_cancelled(now):
+                uow.claims.save(claim)
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _load_for(uow: UnitOfWork, principal: Principal, claim_id: str) -> Claim:
+        """CLM-BR-14: owner or staff; anyone else gets 404."""
+        claim = uow.claims.get(claim_id)
+        if claim is None:
+            raise ClaimNotFound()
+        if principal.role in STAFF or (principal.role is Role.CUSTOMER and claim.customer_id == principal.subject):
+            return claim
+        raise ClaimNotFound()

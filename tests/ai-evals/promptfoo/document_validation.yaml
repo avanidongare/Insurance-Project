@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# Run:  cd tests/ai-evals/promptfoo && npx promptfoo@latest eval -c document_validation.yaml
+description: Document Validation Agent — regression suite
+prompts:
+  - "{{input_json}}"
+providers:
+  - id: file://provider.py
+    label: document-validation-rules
+    config:
+      component: document_validation
+      backend: rules
+tests: file://generated/document_validation.yaml
+outputPath: ../reports/promptfoo-document_validation.json

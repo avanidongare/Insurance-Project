@@ -1,0 +1,51 @@
+[project]
+name = "insurance-platform"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib -ra"
+pythonpath = ["shared", "services/customer-service", "services/policy-service", "services/claim-service", "services/document-service", "services/fraud-service", "services/notification-service", "tests/ai-evals"]
+testpaths = ["services", "tests"]
+markers = [
+    "performance: latency smoke tests",
+    "ai_eval: AI evaluation harness tests",
+    "llm: tests that call a live LLM (skipped unless AI_BACKEND=claude)",
+]
+filterwarnings = ["error::DeprecationWarning:insurance_shared.*", "error::DeprecationWarning:customer_service.*",
+    "error::DeprecationWarning:policy_service.*",
+    "error::DeprecationWarning:claim_service.*",
+    "error::DeprecationWarning:document_service.*",
+    "error::DeprecationWarning:fraud_service.*",
+    "error::DeprecationWarning:notification_service.*",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["data", "tests/ai-evals/reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "C4", "SIM", "RUF"]
+ignore = ["S101", "RUF012", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106", "S311", "BLE001"]
+"tests/**" = ["S105", "S106", "S311", "BLE001", "S603"]
+"scripts/**" = ["S603", "S607"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["insurance_shared", "insurance_ai", "customer_service", "policy_service", "claim_service", "document_service", "fraud_service", "notification_service"]
+
+[tool.coverage.run]
+source = [
+    "shared/insurance_shared",
+    "shared/insurance_ai",
+    "services/customer-service/customer_service",
+    "services/policy-service/policy_service",
+    "services/claim-service/claim_service",
+    "services/document-service/document_service",
+    "services/fraud-service/fraud_service",
+    "services/notification-service/notification_service",
+]
+omit = ["*/main.py"]

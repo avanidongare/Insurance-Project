@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live_llm_eval:
+        description: "Also run the AI evals against the live Claude backend (costs money)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # 1. Lint ------------------------------------------------------------------------------------------------
+  lint:
+    name: 1 · Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: requirements-dev.txt }
+      - run: pip install ruff
+      - run: ruff check .
+      - run: ruff format --check .
+
+  # 2. Unit tests -----------------------------------------------------------------------------------------
+  unit-tests:
+    name: 2 · Unit tests
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: requirements-dev.txt }
+      - run: pip install -r requirements-dev.txt && pip install -e shared
+      - name: Unit tests with coverage
+        run: |
+          pytest services/*/tests/unit tests/unit \
+            --cov --cov-report=term-missing --cov-report=xml:reports/coverage-unit.xml \
+            --junitxml=reports/junit-unit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: unit-test-reports, path: reports/ }
+
+  # 3. Integration tests ----------------------------------------------------------------------------------
+  integration-tests:
+    name: 3 · Integration tests
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: requirements-dev.txt }
+      - run: pip install -r requirements-dev.txt && pip install -e shared
+      - name: Integration tests (temp SQLite + in-memory bus)
+        run: |
+          pytest services/*/tests/integration tests/integration \
+            --cov=services/customer-service/customer_service \
+            --cov=services/policy-service/policy_service \
+            --cov=services/claim-service/claim_service \
+            --cov=services/document-service/document_service \
+            --cov=services/fraud-service/fraud_service \
+            --cov=services/notification-service/notification_service \
+            --cov=shared/insurance_shared \
+            --cov-fail-under=85 --cov-report=term-missing --junitxml=reports/junit-integration.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: integration-test-reports, path: reports/ }
+
+  # 4. API contract tests ---------------------------------------------------------------------------------
+  api-contract-tests:
+    name: 4 · API contract tests
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: requirements-dev.txt }
+      - run: pip install -r requirements-dev.txt && pip install -e shared
+      - run: pytest tests/api-contract tests/performance --junitxml=reports/junit-contract.xml
+      - name: Export OpenAPI documents
+        run: python scripts/export_openapi.py --out reports/openapi
+      - uses: actions/upload-artifact@v4
+        with: { name: openapi, path: reports/openapi/ }
+
+  # 5. Harness evaluation tests (AI) ----------------------------------------------------------------------
+  ai-evals:
+    name: 5 · Harness evaluation tests
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: requirements-dev.txt }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements-dev.txt pyyaml deepeval && pip install -e shared
+      - name: Pytest harness (accuracy, precision, latency, hallucinations, cost, regressions)
+        run: pytest tests/ai-evals --ignore=tests/ai-evals/deepeval_suite --junitxml=reports/junit-ai-evals.xml
+      - name: Eval summary
+        run: python scripts/run_ai_evals.py
+      - name: DeepEval suite
+        env: { DEEPEVAL_TELEMETRY_OPT_OUT: "YES" }
+        run: pytest tests/ai-evals/deepeval_suite -q
+      - name: Promptfoo datasets are in sync
+        run: python scripts/export_promptfoo_tests.py --check
+      - name: Promptfoo suites
+        # Pass-rate floors mirror the accuracy gates (skill.md §12); exact per-case regressions are enforced by pytest.
+        working-directory: tests/ai-evals/promptfoo
+        env: { PROMPTFOO_DISABLE_TELEMETRY: "1", PROMPTFOO_DISABLE_UPDATE: "1", PROMPTFOO_PYTHON: python }
+        run: |
+          set -e
+          PROMPTFOO_PASS_RATE_THRESHOLD=85 npx -y promptfoo@0.126.0 eval -c claim_classification.yaml --no-cache --no-progress-bar
+          PROMPTFOO_PASS_RATE_THRESHOLD=85 npx -y promptfoo@0.126.0 eval -c fraud_detection.yaml --no-cache --no-progress-bar
+          PROMPTFOO_PASS_RATE_THRESHOLD=90 npx -y promptfoo@0.126.0 eval -c document_validation.yaml --no-cache --no-progress-bar
+      - name: Live Claude evaluation (manual, opt-in)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.live_llm_eval }}
+        env:
+          AI_BACKEND: claude
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: pip install anthropic && pytest tests/ai-evals/test_live_llm_eval.py -m llm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ai-eval-reports, path: tests/ai-evals/reports/ }
+
+  # 6. Security scan --------------------------------------------------------------------------------------
+  security-scan:
+    name: 6 · Security scan
+    needs: [integration-tests, api-contract-tests, ai-evals]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - run: pip install bandit pip-audit
+      - name: SAST (bandit)
+        run: bandit -r shared services -x "*/tests/*" -ll
+      - name: Dependency audit (pip-audit)
+        run: |
+          for req in services/*/requirements.txt; do pip-audit -r "$req" --strict; done
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  # 7. Docker build ---------------------------------------------------------------------------------------
+  docker-build:
+    name: 7 · Docker build (${{ matrix.service }})
+    needs: security-scan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:   # add each service here when it reaches "complete"
+        include:
+          - { service: customer-service, port: 8001 }
+          - { service: policy-service, port: 8002 }
+          - { service: claim-service, port: 8003 }
+          - { service: document-service, port: 8004 }
+          - { service: fraud-service, port: 8005 }
+          - { service: notification-service, port: 8006 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          tags: insurance/${{ matrix.service }}:${{ github.sha }}
+          load: true
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container scan (trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: insurance/${{ matrix.service }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Smoke test container
+        run: |
+          docker run -d --name smoke -p 18000:${{ matrix.port }} -e JWT_SECRET="$(openssl rand -hex 32)" \
+            insurance/${{ matrix.service }}:${{ github.sha }}
+          for i in $(seq 1 30); do curl -fsS http://localhost:18000/health && break; sleep 1; done
+          curl -fsS http://localhost:18000/ready
+          test "$(docker inspect --format '{{.Config.User}}' smoke)" = "appuser"
+          docker rm -f smoke

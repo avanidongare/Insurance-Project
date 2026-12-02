@@ -1,0 +1,140 @@
+{
+  "_updated_at": "2026-12-02T07:01:47.559270+00:00",
+  "claim_classification": {
+    "rules": {
+      "dataset_version": "1.0.0",
+      "metrics": {
+        "accuracy": 0.9615,
+        "precision": 0.9583
+      },
+      "prompt_version": "claim-classification-v1.0.0",
+      "recorded_at": "2026-12-02T07:01:47.501604+00:00",
+      "strict_passing_cases": [
+        "CC-001",
+        "CC-002",
+        "CC-003",
+        "CC-004",
+        "CC-005",
+        "CC-006",
+        "CC-007",
+        "CC-008",
+        "CC-009",
+        "CC-010",
+        "CC-011",
+        "CC-012",
+        "CC-013",
+        "CC-014",
+        "CC-015",
+        "CC-016",
+        "CC-017",
+        "CC-018",
+        "CC-019",
+        "CC-020",
+        "CC-021",
+        "CC-022",
+        "CC-023",
+        "CC-024",
+        "CC-025"
+      ]
+    }
+  },
+  "coverage_check": {
+    "rules": {
+      "dataset_version": "1.0.0",
+      "metrics": {
+        "accuracy": 0.96,
+        "precision": 0.9722
+      },
+      "prompt_version": "coverage-check-v1.0.0",
+      "recorded_at": "2026-12-02T07:01:47.559045+00:00",
+      "strict_passing_cases": [
+        "CV-001",
+        "CV-002",
+        "CV-003",
+        "CV-004",
+        "CV-005",
+        "CV-006",
+        "CV-007",
+        "CV-008",
+        "CV-009",
+        "CV-010",
+        "CV-011",
+        "CV-012",
+        "CV-013",
+        "CV-014",
+        "CV-015",
+        "CV-016",
+        "CV-017",
+        "CV-018",
+        "CV-019",
+        "CV-020",
+        "CV-021",
+        "CV-022",
+        "CV-023",
+        "CV-024"
+      ]
+    }
+  },
+  "document_validation": {
+    "rules": {
+      "dataset_version": "1.0.0",
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0
+      },
+      "prompt_version": "document-validation-v1.0.0",
+      "recorded_at": "2026-12-02T07:01:47.533764+00:00",
+      "strict_passing_cases": [
+        "DV-001",
+        "DV-002",
+        "DV-003",
+        "DV-004",
+        "DV-005",
+        "DV-006",
+        "DV-007",
+        "DV-008",
+        "DV-009",
+        "DV-010",
+        "DV-011",
+        "DV-012",
+        "DV-013",
+        "DV-014",
+        "DV-015",
+        "DV-016",
+        "DV-017",
+        "DV-018"
+      ]
+    }
+  },
+  "fraud_detection": {
+    "rules": {
+      "dataset_version": "1.0.0",
+      "metrics": {
+        "accuracy": 0.9,
+        "precision": 1.0
+      },
+      "prompt_version": "fraud-detection-v1.0.0",
+      "recorded_at": "2026-12-02T07:01:47.521354+00:00",
+      "strict_passing_cases": [
+        "FD-001",
+        "FD-002",
+        "FD-003",
+        "FD-005",
+        "FD-006",
+        "FD-007",
+        "FD-008",
+        "FD-009",
+        "FD-010",
+        "FD-011",
+        "FD-012",
+        "FD-013",
+        "FD-014",
+        "FD-015",
+        "FD-016",
+        "FD-017",
+        "FD-018",
+        "FD-019"
+      ]
+    }
+  }
+}
