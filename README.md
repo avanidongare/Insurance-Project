@@ -52,24 +52,94 @@ insurance-platform/
 └── .github/workflows/ci.yml Lint → Unit → Integration → Contract → AI harness → Security → Docker
 ```
 
-## Quick start
+## Setup
 
+### 1. Prerequisites
+- **Python 3.12 or newer** and **git**.
+- Optional: **Docker** (only for the full stack with RabbitMQ), an **Azure** subscription (only for Blob Storage
+  wordings or a hosted LLM). Nothing else is needed to run the whole platform locally.
+
+### 2. Install
 ```bash
-pip install -r requirements-dev.txt && pip install -e shared
-pytest                                   # all tests
-python scripts/run_ai_evals.py           # AI eval summary
-python scripts/run_quality_gates.py      # CI stages 1-6 locally (--docker for stage 7)
+git clone https://github.com/avanidongare/Insurance-Project.git
+cd Insurance-Project
 
-# run the whole platform locally (no Docker/RabbitMQ): 6 services on ports 8001-8006, events wired in-process
-python scripts/run_local.py            # --reset wipes ./data/local; Swagger UI at http://127.0.0.1:800N/docs
-# settings (e.g. Claude in Microsoft Foundry for the coverage check): fill in .env (see .env.example)
+python -m venv .venv
+source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 
-# web front end (needs the platform above running): http://127.0.0.1:3000
-python web/server.py                     # customer portal + staff workspace; sign in as the local admin to add adjusters
-
-# full stack
-JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+pip install -r requirements-dev.txt
+pip install -e shared                # the shared kernel + AI agents used by every service
 ```
+
+### 3. Run the platform locally
+Two terminals, both with the virtual environment active:
+```bash
+python scripts/run_local.py          # terminal 1: all six services on ports 8001-8006 (no Docker / RabbitMQ)
+python web/server.py                 # terminal 2: web app on http://127.0.0.1:3000
+```
+- Open **http://127.0.0.1:3000** and sign in as the local admin: `admin@insurer.example.com` / `Admin-Pass-123`
+  (demo credentials for local runs only; change them with `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`).
+- Register a customer, buy a policy, make a claim; then open the claim as admin to see triage, fraud and the
+  **Policy coverage** panel.
+- Data lives in `./data/local` (SQLite). `python scripts/run_local.py --reset` starts from scratch.
+- Each service has Swagger UI at `http://127.0.0.1:800N/docs` (8001 customer … 8006 notification).
+
+Out of the box everything runs offline: policy wordings come from the packaged files and every AI component uses
+its deterministic rules backend.
+
+### 4. Optional: Azure Blob Storage and a hosted LLM for the coverage check (RAG)
+Settings go in a `.env` file in the project root, which `run_local.py` and `docker compose` both read. **Never
+commit `.env`** (it is git-ignored).
+```bash
+cp .env.example .env                 # Windows: copy .env.example .env
+```
+Fill in only what you use; blank values keep the defaults.
+
+**Generation (claim-service)** — choose one:
+
+| Use | Set in `.env` | Install |
+|---|---|---|
+| GPT-4o (or another Azure OpenAI deployment) in Microsoft Foundry | `COVERAGE_AI_BACKEND=llm`, `COVERAGE_AI_PROVIDER=azure_openai`, `COVERAGE_AI_MODEL=<deployment name>`, `AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/`, `AZURE_OPENAI_API_KEY=<key>` | `pip install -e "shared[azure-openai]"` |
+| Claude in Microsoft Foundry | `COVERAGE_AI_BACKEND=llm`, `COVERAGE_AI_PROVIDER=foundry`, `ANTHROPIC_FOUNDRY_RESOURCE=<resource>`, `ANTHROPIC_FOUNDRY_API_KEY=<key>`, `COVERAGE_AI_MODEL=<deployment name, default claude-opus-5-5>` | `pip install -e "shared[foundry]"` |
+| Claude API | `COVERAGE_AI_BACKEND=llm`, `ANTHROPIC_API_KEY=<key>` | `pip install -e "shared[claude]"` |
+
+Leave the API key blank to sign in with Microsoft Entra ID instead (`az login` locally, managed identity in Azure).
+Only the coverage check uses the LLM; the other agents stay on `AI_BACKEND` (default `rules`).
+
+**Retrieval (policy-service)** — policy wordings from Azure Blob Storage:
+```bash
+pip install -e "shared[azure-blob]"
+# in .env: WORDING_SOURCE=azure_blob and either
+#   AZURE_STORAGE_ACCOUNT_URL=https://<account>.blob.core.windows.net   (Entra ID; role Storage Blob Data Reader)
+#   AZURE_STORAGE_CONNECTION_STRING=...                                  (account key; dev only)
+python scripts/upload_wordings.py    # validates the wording files, then uploads them to container policy-wordings
+```
+policy-service re-reads the container every 5 minutes, so an uploaded wording goes live without a restart.
+
+Restart `run_local.py` after editing `.env`; it prints which settings it loaded (names only, never values).
+
+### 5. Run the full stack with Docker
+```bash
+JWT_SECRET=$(openssl rand -hex 32) docker compose up --build    # RabbitMQ + all six services, one container each
+```
+The web app is not containerised; run `python web/server.py` against it as in step 3.
+
+### 6. Tests and quality gates
+```bash
+pytest                                   # all tests (offline, no API keys needed)
+python scripts/run_ai_evals.py           # AI eval summary (rules backends)
+python scripts/run_quality_gates.py      # CI stages 1-6 locally: lint, unit, integration, contract, AI evals, security
+```
+The same stages run on every push in GitHub Actions (`.github/workflows/ci.yml`).
+
+### Troubleshooting
+| Symptom | Fix |
+|---|---|
+| `ModuleNotFoundError: insurance_shared` / `insurance_ai` | `pip install -e shared` inside the active virtual environment |
+| claim-service fails at start-up after enabling an LLM | Install the matching extra (table in step 4); check the endpoint and deployment name in `.env` |
+| Coverage panel says the check is unavailable | policy-service is down or the LLM call failed; claims are still accepted — use **Re-run** once it is back |
+| Policy coverage search returns 503 `wording_unavailable` | Blob Storage not reachable or empty: check `.env`, then run `python scripts/upload_wordings.py` |
+| Port already in use | Stop the previous `run_local.py` / `web/server.py` (Ctrl+C) |
 
 ## Key business rules (see `context/business-context.md`)
 Claims require an **ACTIVE** policy · claims **> ₹50,000 require an FIR** · a **cancelled policy cannot be
