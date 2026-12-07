@@ -35,6 +35,7 @@ const ICONS = {
   logout: '<path d="M15 4h4v16h-4M10 17l5-5-5-5M15 12H3"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8M8 12h5"/>',
   car: '<path d="M5 16l1.5-5.5A2 2 0 018.4 9h7.2a2 2 0 011.9 1.5L19 16M4 16h16v3H4zM7 19v1M17 19v1"/>',
 };
 const icon = (name) => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`);
@@ -76,6 +77,8 @@ const BADGE_CLASS = {
   SUBMITTED: 'b-brand', IN_REVIEW: 'b-info', PENDING: 'b-warn', MEDIUM: 'b-warn', degraded: 'b-warn', EXPIRED: 'b-warn',
   REJECTED: 'b-bad', CANCELLED: 'b-bad', INVALID: 'b-bad', HIGH: 'b-bad', CONFIRMED_FRAUD: 'b-bad', DEACTIVATED: 'b-bad', offline: 'b-bad',
   LIKELY_COVERED: 'b-ok', LIKELY_NOT_COVERED: 'b-bad', NEEDS_REVIEW: 'b-warn', COVER: 'b-ok', EXCLUSION: 'b-bad', CONDITION: 'b-info',
+  VERIFIED: 'b-ok', NOT_STARTED: 'b-warn', FAILED: 'b-bad', allowed: 'b-ok', denied: 'b-bad', error: 'b-warn',
+  read: 'b-info', create: 'b-brand', update: 'b-brand', delete: 'b-bad', ai_input: 'b-warn',
 };
 const badge = (value, text) => html`<span class="badge ${BADGE_CLASS[value] || ''}">${text || fmt.label(value)}</span>`;
 
@@ -141,7 +144,19 @@ const FRIENDLY = {
   document_already_uploaded: 'This exact file is already attached to the claim.',
   unsupported_media_type: 'Only PDF, JPEG and PNG files are accepted.',
   file_too_large: 'Files must be 10 MB or smaller.',
+  payload_too_large: 'That request is too large to send.',
+  rate_limited: null, // server says how many seconds to wait
   concurrent_modification: 'Someone else changed this record. Reload and try again.',
+  kyc_required: 'Verify your identity (KYC) first. Open “Identity (KYC)” in the menu, it takes a minute.',
+  kyc_verification_failed: 'Some of your details could not be verified. Check the highlighted fields.',
+  kyc_already_verified: 'Your identity is already verified.',
+  kyc_identity_in_use: 'This PAN or Aadhaar is already verified on another account.',
+  kyc_attempts_exceeded: 'Too many failed attempts. You can try again 24 hours after the first failed attempt.',
+  kyc_name_locked: 'Your name is locked to your verified ID and can’t be changed here.',
+  customer_service_unavailable: 'We can’t verify your identity right now. Please try again shortly.',
+  assistant_disabled: 'The policy assistant is switched off right now.',
+  wording_unavailable: 'The policy wording isn’t available right now. Try again shortly.',
+  // claim_exceeds_available_cover: the server's detail already says “You can claim up to ₹X on this policy.”
 };
 class ApiError extends Error {
   constructor(status, body) {
@@ -200,16 +215,32 @@ function formErrorHtml(err) {
     .filter((s) => !s.startsWith(': '));
   return html`<div class="form-error">${err.message}${fields.length ? html`<ul>${fields.map((f) => html`<li>${f}</li>`)}</ul>` : ''}</div>`;
 }
-/** Runs ``fn`` for a submitted form: disables its buttons, shows API errors inside the form. */
+/** Marks the inputs named by field-level API errors (``loc: ["body", "<name>"]``) right on the field. */
+function markFieldErrors(form, err) {
+  for (const e of err.errors || []) {
+    const name = (e.loc || []).filter((p) => p !== 'body').pop();
+    const input = typeof name === 'string' ? form.querySelector(`[name="${CSS.escape(name)}"]`) : null;
+    if (!input) continue;
+    const field = input.closest('.field');
+    input.classList.add('invalid'); input.setAttribute('aria-invalid', 'true');
+    if (field) field.insertAdjacentHTML('beforeend', htmlValue(html`<small class="field-error">${e.msg}</small>`));
+    input.addEventListener('input', () => {
+      input.classList.remove('invalid'); input.removeAttribute('aria-invalid');
+      if (field) field.querySelectorAll('.field-error').forEach((x) => x.remove());
+    }, { once: true });
+  }
+}
+/** Runs ``fn`` for a submitted form: disables its buttons, shows API errors inside the form and on the fields. */
 async function submitting(form, fn) {
   const buttons = [...form.querySelectorAll('button')];
-  form.querySelectorAll('.form-error').forEach((e) => e.remove());
+  form.querySelectorAll('.form-error, .field-error').forEach((e) => e.remove());
+  form.querySelectorAll('.invalid').forEach((e) => { e.classList.remove('invalid'); e.removeAttribute('aria-invalid'); });
   buttons.forEach((b) => { b.disabled = true; });
   try {
     await fn();
   } catch (err) {
     if (!(err instanceof ApiError)) { console.error(err); err = new ApiError(0, { detail: 'Something went wrong.' }); }
-    if (err.status !== 401) form.insertAdjacentHTML('beforeend', htmlValue(formErrorHtml(err)));
+    if (err.status !== 401) { form.insertAdjacentHTML('beforeend', htmlValue(formErrorHtml(err))); markFieldErrors(form, err); }
   } finally {
     buttons.forEach((b) => { b.disabled = false; });
   }
@@ -329,12 +360,14 @@ const emptyState = (title, text, action) => html`<div class="empty"><strong>${ti
 function navItems() {
   if (isCustomer()) {
     return [['overview', '#/', 'grid', 'Overview'], ['policies', '#/policies', 'policy', 'My policies'],
-      ['claims', '#/claims', 'claim', 'My claims'], ['notifications', '#/notifications', 'bell', 'Notifications'],
-      ['profile', '#/profile', 'user', 'Profile']];
+      ['claims', '#/claims', 'claim', 'My claims'], ['assistant', '#/assistant', 'chat', 'Policy assistant'],
+      ['notifications', '#/notifications', 'bell', 'Notifications'],
+      ['kyc', '#/kyc', 'shield', 'Identity (KYC)'], ['profile', '#/profile', 'user', 'Profile']];
   }
   const items = [['overview', '#/', 'grid', 'Overview'], ['claims', '#/claims', 'claim', 'Claims'],
-    ['fraud', '#/fraud', 'alert', 'Fraud review'], ['policies', '#/policies', 'policy', 'Policies']];
-  if (isAdmin()) items.push(['customers', '#/customers', 'users', 'Customers & staff']);
+    ['fraud', '#/fraud', 'alert', 'Fraud review'], ['policies', '#/policies', 'policy', 'Policies'],
+    ['assistant', '#/assistant', 'chat', 'Policy assistant']];
+  if (isAdmin()) items.push(['customers', '#/customers', 'users', 'Customers & staff'], ['access-log', '#/access-log', 'doc', 'Access log']);
   items.push(['label', 'System'], ['health', '#/health', 'pulse', 'Platform health'], ['profile', '#/profile', 'user', 'Account']);
   return items;
 }

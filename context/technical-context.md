@@ -15,7 +15,7 @@
 | Testing | pytest, FastAPI TestClient | `pytest --import-mode=importlib`. |
 | Lint | ruff | Config in root `pyproject.toml`. |
 | Security scan | bandit, pip-audit, trivy | CI stage 6. |
-| AI | `insurance_ai` package | `AI_BACKEND=rules` (default) or `claude` (`ANTHROPIC_API_KEY`, model `claude-opus-5-5`). |
+| AI | `insurance_ai` package | `AI_BACKEND=rules` (default) or `llm` (`claude` alias). LLM provider for every agent via `AI_PROVIDER` = `anthropic` (Claude API) / `foundry` (Claude in Microsoft Foundry) / `azure_openai` (e.g. GPT-4o in Microsoft Foundry) and `AI_MODEL` (skill.md AI-PROV-01); LLM failure → rules fallback. |
 | AI evals | pytest harness, Promptfoo, DeepEval | `tests/ai-evals`. |
 | Containers | Docker, `python:3.12-slim`, non-root | Build context = repo root. |
 | CI | GitHub Actions | `.github/workflows/ci.yml`. |
@@ -49,3 +49,11 @@ insurance-platform/
 | `JWT_EXPIRES_MINUTES` | `30` | |
 | `MESSAGING_BACKEND` | `memory` | `rabbitmq` in compose |
 | `RABBITMQ_URL` | `amqp://guest:guest@localhost:5672/%2F` | |
+| `AI_MAX_PROMPT_CHARS` | `60000` | AI-GUARD-01: largest prompt any agent may send to an LLM |
+| `RATE_LIMIT_PER_MINUTE` | `300` | SEC-15: requests per minute per caller (token subject, else client IP) |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | `20` | SEC-15: login / registration attempts per minute per client IP |
+| `AI_RATE_LIMIT_PER_MINUTE` | `20` | SEC-15: AI and identity-check requests per minute per caller |
+| `MAX_REQUEST_BYTES` | `1048576` | SEC-15: largest request body (document upload: max upload + 1 MiB) |
+| `RATE_LIMIT_ENABLED` | `true` | SEC-15: `false` for load tests only; refused in production |
+| `KYC_HASH_KEY` | dev value (rejected in prod) | customer-service: HMAC key for PAN / Aadhaar digests, ≥ 32 bytes (CUS-BR-23) |
+| `CUSTOMER_SERVICE_URL` | `http://localhost:8001` | policy- and claim-service: KYC lookup (POL-BR-27, CLM-BR-37) |

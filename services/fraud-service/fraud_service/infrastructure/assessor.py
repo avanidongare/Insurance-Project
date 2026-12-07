@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from fraud_service.domain.entities import AssessmentResult, ClaimFacts, Flag
 from insurance_ai.fraud_detection import FraudAssessmentInput, FraudDetectionAgent, FraudThresholds
+from insurance_ai.guardrails import AIAccessRecorder, ai_access_scope
 
 logger = logging.getLogger(__name__)
 AgentFactory = Callable[[str, FraudThresholds], FraudDetectionAgent]
@@ -22,7 +23,9 @@ class AgentFraudAssessor:
         amount_threshold: Decimal,
         risk_score_threshold: int,
         agent_factory: AgentFactory = _default_factory,
+        recorder: AIAccessRecorder | None = None,  # FRD-BR-14: ai_input audit rows
     ) -> None:
+        self._recorder = recorder
         self._thresholds = FraudThresholds(amount_threshold, risk_score_threshold)  # config only (BR-04)
         self._factory = agent_factory
         self._primary_backend = backend
@@ -54,9 +57,10 @@ class AgentFraudAssessor:
             description=facts.description,
             declared_category=facts.category,  # None -> consistency check skipped (FRD-BR-02)
         )
-        backend_label = self._primary_backend
         try:
-            response = self._primary_agent().assess(data)
+            with ai_access_scope(self._recorder, "claim", facts.claim_id):
+                response = self._primary_agent().assess(data)
+            backend_label = response.metadata.backend  # provider that answered, e.g. azure_openai
         except Exception:
             if self._primary_backend == "rules":
                 raise  # nothing safer to fall back to: let the consumer retry / dead-letter

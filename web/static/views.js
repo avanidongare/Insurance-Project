@@ -24,6 +24,13 @@ function bindFilters(root) {
 }
 const offsetOf = (q) => Math.max(0, parseInt(q.offset || '0', 10) || 0);
 
+/* FR-CUS-06: buying and claiming need verified KYC (POL-BR-27, CLM-BR-37). null = status unknown (service down). */
+const kycStatus = () => (isCustomer() ? safe(api('customer', 'customers/me/kyc'), null) : Promise.resolve(null));
+const kycBanner = (k) => (k && k.kyc_status !== 'VERIFIED'
+  ? html`<div class="callout warn" style="margin-bottom:12px">${icon('shield')} <strong>Verify your identity to buy a policy or make a claim.</strong>
+      It takes a minute with your PAN and Aadhaar. <a href="#/kyc">Complete KYC →</a></div>`
+  : '');
+
 /* ------------------------------------------------------------------ shared fragments */
 function claimsTable(items, { staff = false } = {}) {
   if (!items.length) return emptyState('No claims yet.', staff ? 'Claims appear here when customers submit them.' : 'When you submit a claim you can follow it here.');
@@ -84,10 +91,11 @@ const metric = (label, value, foot, href) => html`
 route('/', { nav: 'overview' }, async (params, query, alive) => (isCustomer() ? customerOverview(alive) : staffOverview(alive)));
 
 async function customerOverview(alive) {
-  const [policies, claims, inbox] = await Promise.all([
+  const [policies, claims, inbox, kyc] = await Promise.all([
     api('policy', 'policies', { query: { limit: 100 } }),
     api('claim', 'claims', { query: { limit: 100 } }),
     safe(api('notification', 'notifications', { query: { limit: 5 } }), { items: [], unread_count: 0 }),
+    kycStatus(),
   ]);
   if (!alive()) return;
   const active = policies.items.filter((p) => p.status === 'ACTIVE');
@@ -101,6 +109,7 @@ async function customerOverview(alive) {
     actions: html`<a class="btn btn-secondary" href="#/policies?quote=1">${icon('plus')}Get a quote</a>
       ${active.length ? html`<a class="btn btn-primary" href="#/claims/new">${icon('claim')}Make a claim</a>` : ''}`,
   }, html`
+    ${kycBanner(kyc)}
     ${soon.map((p) => html`<div class="callout warn" style="margin-bottom:12px">Policy <strong>${p.policy_number}</strong> ends on ${fmt.date(p.end_date)}.
       <a href="#/policies/${p.id}">Renew it</a> to stay covered.</div>`)}
     <section class="metrics">
@@ -156,7 +165,10 @@ async function staffOverview(alive) {
 /* ------------------------------------------------------------------ policies */
 route('/policies', { nav: 'policies' }, async (params, query, alive) => {
   const offset = offsetOf(query);
-  const data = await api('policy', 'policies', { query: { status: query.status, limit: 20, offset } });
+  const [data, kyc] = await Promise.all([
+    api('policy', 'policies', { query: { status: query.status, limit: 20, offset } }),
+    kycStatus(),
+  ]);
   if (!alive()) return;
   const rows = data.items.map((p) => html`<tr class="clickable" data-href="#/policies/${p.id}">
     <td><a class="id-link" href="#/policies/${p.id}">${p.policy_number}</a><div class="muted small">Term ${p.term_number}</div></td>
@@ -169,7 +181,7 @@ route('/policies', { nav: 'policies' }, async (params, query, alive) => {
     title: isCustomer() ? 'My policies' : 'Policies',
     subtitle: isCustomer() ? 'Motor cover you have bought with SureClaim.' : 'All customer policies.',
     actions: isCustomer() ? html`<button class="btn btn-primary" data-action="quote">${icon('plus')}Get a quote</button>` : '',
-  }, html`<article class="card panel">
+  }, html`${kycBanner(kyc)}<article class="card panel">
       <div class="panel-header"><h2>${data.total} ${data.total === 1 ? 'policy' : 'policies'}</h2>
         <div class="filters">${filterSelect('status', POLICY_STATUSES, query.status, 'All statuses')}</div></div>
       ${data.items.length ? html`<div class="table-wrap"><table><thead><tr><th>Policy</th><th>Vehicle</th><th>Cover</th><th>Period</th>
@@ -264,6 +276,7 @@ route('/policies/:id', { nav: 'policies' }, async ({ id }, query, alive) => {
     crumb: { href: '#/policies', label: isCustomer() ? 'My policies' : 'Policies' },
     actions: html`
       ${isCustomer() && p.status === 'ACTIVE' ? html`<a class="btn btn-primary" href="#/claims/new?policy=${p.id}">${icon('claim')}Make a claim</a>` : ''}
+      <a class="btn btn-secondary" href="#/assistant?policy=${p.id}">${icon('chat')}Ask about this policy</a>
       ${canRenew ? html`<button class="btn btn-secondary" data-action="renew">Renew</button>` : ''}
       ${canCancel ? html`<button class="btn btn-danger" data-action="cancel">Cancel policy</button>` : ''}`,
   }, html`
@@ -350,8 +363,15 @@ route('/claims', { nav: 'claims' }, async (params, query, alive) => {
 });
 
 route('/claims/new', { nav: 'claims', roles: ['CUSTOMER'] }, async (params, query, alive) => {
-  const policies = await api('policy', 'policies', { query: { status: 'ACTIVE', limit: 100 } });
+  const [policies, kyc] = await Promise.all([api('policy', 'policies', { query: { status: 'ACTIVE', limit: 100 } }), kycStatus()]);
   if (!alive()) return;
+  if (kyc && kyc.kyc_status !== 'VERIFIED') {
+    page({ title: 'Make a claim', crumb: { href: '#/claims', label: 'My claims' } },
+      html`<div class="card">${emptyState('Verify your identity before making a claim.',
+        'We check your PAN and Aadhaar once, so claims can be paid to the right person.',
+        html`<a class="btn btn-primary" href="#/kyc">Complete KYC</a>`)}</div>`);
+    return;
+  }
   if (!policies.items.length) {
     page({ title: 'Make a claim', crumb: { href: '#/claims', label: 'My claims' } },
       html`<div class="card">${emptyState('You need an active policy to make a claim.', 'Buy or renew a policy first.', html`<a class="btn btn-primary" href="#/policies?quote=1">Get a quote</a>`)}</div>`);
@@ -370,7 +390,8 @@ route('/claims/new', { nav: 'claims', roles: ['CUSTOMER'] }, async (params, quer
           <label class="field full"><span>Where did it happen?</span><input name="incident_location" required minlength="3" maxlength="200" placeholder="Road, area, city"></label>
           <label class="field full"><span>What happened?</span><textarea name="description" required minlength="20" maxlength="5000"
             placeholder="Describe the incident and the damage (at least 20 characters)."></textarea></label>
-          <label class="field"><span>Estimated amount (₹)</span><input name="claim_amount" type="number" required min="1" step="0.01" max="10000000" id="claim-amount"></label>
+          <label class="field"><span>Estimated amount (₹)</span><input name="claim_amount" type="number" required min="1" step="0.01" max="10000000" id="claim-amount">
+            <small id="cover-hint" aria-live="polite">Checking how much you can claim…</small></label>
           <label class="field"><span>FIR number</span><input name="fir_number" id="fir-number" maxlength="50" placeholder="Required above ₹50,000">
             <small id="fir-hint">Only needed for claims above ₹50,000.</small></label>
           <label class="check full"><input type="checkbox" name="has_witness">Someone witnessed the incident</label>
@@ -403,6 +424,32 @@ route('/claims/new', { nav: 'claims', roles: ['CUSTOMER'] }, async (params, quer
       const amount = root.querySelector('#claim-amount');
       const fir = root.querySelector('#fir-number');
       const hint = root.querySelector('#fir-hint');
+      // FR-CLM-09 / CLM-BR-38: the field itself shows the remaining cover and refuses more (the server enforces it too).
+      const policySelect = root.querySelector('select[name="policy_id"]');
+      const coverHint = root.querySelector('#cover-hint');
+      let cover = null;
+      const checkAmount = () => {
+        if (!cover) { amount.setCustomValidity(''); return; }
+        const limit = Number(cover.available_cover);
+        const over = amount.value !== '' && Number(amount.value) > limit;
+        const msg = limit <= 0 ? 'There is no cover left on this policy for this term.' : `You can claim up to ${fmt.money(limit)} on this policy.`;
+        amount.setCustomValidity(over || limit <= 0 ? msg : '');
+        amount.classList.toggle('invalid', over || limit <= 0);
+        coverHint.className = over || limit <= 0 ? 'hint-bad' : 'hint-ok';
+        coverHint.textContent = over ? msg : `${msg} (${fmt.money(cover.approved_amount)} approved and ${fmt.money(cover.pending_amount)} in open claims of ${fmt.money(cover.sum_insured)}.)`;
+      };
+      const loadCover = async () => {
+        cover = null; checkAmount();
+        coverHint.className = ''; coverHint.textContent = 'Checking how much you can claim…';
+        const id = policySelect.value;
+        const c = await safe(api('claim', `policies/${encodeURIComponent(id)}/available-cover`), null);
+        if (policySelect.value !== id) return; // the customer switched policy meanwhile
+        if (!c) { coverHint.textContent = 'Couldn’t check the remaining cover right now; we’ll check it when you submit.'; return; }
+        cover = c; amount.max = String(Math.max(0, Number(c.available_cover))); checkAmount();
+      };
+      policySelect.addEventListener('change', loadCover);
+      amount.addEventListener('input', checkAmount);
+      loadCover();
       amount.addEventListener('input', () => {
         const needed = Number(amount.value) > FIR_THRESHOLD;
         fir.required = needed;
@@ -508,6 +555,98 @@ function documentForms(c) {
     },
   };
 }
+
+/* ------------------------------------------------------------------ policy assistant (FR-POL-07, POL-BR-30…35) */
+const ASSISTANT_SUGGESTIONS = ['Is flood damage covered?', 'What is the deductible?',
+  'What should I do after an accident?', 'Am I covered if the driver has no licence?'];
+const WORDING_SCOPES = [['COMPREHENSIVE', 'Comprehensive policy wording'], ['THIRD_PARTY', 'Third-party policy wording']];
+// The conversation lives only in this tab; recent turns are sent back with each question (the server keeps none).
+const chat = { scopeKey: null, turns: [] };
+
+function assistantTurn(t) {
+  if (t.role === 'user') return html`<div class="msg user">${t.content}</div>`;
+  const r = t.reply;
+  return html`<div class="msg bot"><div class="msg-text">${r.answer}</div>
+    ${r.citations.length ? html`<ul class="clauses">${r.citations.map((c) => html`
+      <li class="${c.section === 'EXCLUSION' ? 'excluded' : ''}">
+        <div class="clause-head"><span class="mono">${c.clause_id}</span>${badge(c.section)}<strong>${c.title}</strong></div>
+        <p class="muted small">${c.excerpt}</p></li>`)}</ul>` : ''}
+    <div class="msg-meta">Wording ${r.wording_version} · ${r.ai_backend} backend</div></div>`;
+}
+function assistantLog(pending) {
+  if (!chat.turns.length && !pending) {
+    return html`<div class="chat-intro"><strong>Ask me about your policy wording.</strong>
+      <span class="muted small">I answer from the policy document and show the clauses I used. I can’t see your claims or decide them.</span>
+      <div class="suggestions">${ASSISTANT_SUGGESTIONS.map((q) => html`<button type="button" class="chip" data-action="suggest" data-q="${q}">${q}</button>`)}</div></div>`;
+  }
+  return html`${chat.turns.map(assistantTurn)}${pending ? html`<div class="msg bot typing">Looking through the policy wording…</div>` : ''}`;
+}
+
+route('/assistant', { nav: 'assistant' }, async (params, query, alive) => {
+  const policies = isCustomer() ? (await safe(api('policy', 'policies', { query: { limit: 50 } }), { items: [] })).items : [];
+  let selected = query.policy ? policies.find((p) => p.id === query.policy) : null;
+  if (query.policy && !selected) selected = await safe(api('policy', `policies/${query.policy}`), null);
+  if (!alive()) return;
+  const scope = query.policy ? { policy_id: query.policy }
+    : query.type ? { policy_type: query.type }
+      : policies.length ? { policy_id: policies[0].id } : { policy_type: 'COMPREHENSIVE' };
+  const key = scope.policy_id ? `policy:${scope.policy_id}` : `type:${scope.policy_type}`;
+  if (chat.scopeKey !== key) { chat.scopeKey = key; chat.turns = []; }
+  const choices = [...policies];
+  if (selected && !policies.some((p) => p.id === selected.id)) choices.unshift(selected);
+  const redraw = (pending = false) => {
+    const log = document.getElementById('chat-log');
+    if (!log) return;
+    log.innerHTML = htmlValue(assistantLog(pending));
+    log.scrollTop = log.scrollHeight;
+  };
+  page({ title: 'Policy assistant', subtitle: 'Ask what a policy covers, excludes or requires. Answers quote the policy wording.' }, html`
+    <section class="card panel chat">
+      <div class="chat-top">
+        <label class="field"><span>Answer from</span><select data-scope>
+          ${choices.map((p) => html`<option value="policy:${p.id}" ${key === `policy:${p.id}` ? 'selected' : ''}>${p.policy_number} · ${fmt.label(p.policy_type)}</option>`)}
+          ${WORDING_SCOPES.map(([v, label]) => html`<option value="type:${v}" ${key === `type:${v}` ? 'selected' : ''}>${label}</option>`)}
+        </select></label>
+        ${chat.turns.length ? html`<button type="button" class="btn btn-secondary btn-sm" data-action="clear-chat">New conversation</button>` : ''}
+      </div>
+      <div class="chat-log" id="chat-log" aria-live="polite">${assistantLog(false)}</div>
+      <form data-form="ask" class="chat-form">
+        <label class="field"><span class="sr-only">Your question</span>
+          <textarea name="question" rows="2" required minlength="3" maxlength="500" placeholder="For example: is a cracked windscreen covered?"></textarea></label>
+        <button class="btn btn-primary">${icon('chat')}Send</button>
+      </form>
+      <p class="muted small" style="margin:0">General guidance from the policy wording, not a claim decision. Only an adjuster can approve or reject a claim.</p>
+    </section>`, {
+    actions: {
+      suggest: (el) => { const f = document.querySelector('form[data-form="ask"]'); f.question.value = el.dataset.q; f.requestSubmit(); },
+      'clear-chat': () => { chat.turns = []; render(); },
+    },
+    forms: {
+      ask: async (d, form) => {
+        const question = d.question;
+        const history = chat.turns.slice(-6).map((t) => ({ role: t.role, content: t.content.slice(0, 1000) }));
+        chat.turns.push({ role: 'user', content: question });
+        form.reset(); redraw(true);
+        try {
+          const reply = await api('policy', 'assistant/chat', { method: 'POST', json: { question, ...scope, history } });
+          chat.turns.push({ role: 'assistant', content: reply.answer, reply });
+        } catch (err) {
+          chat.turns.pop(); form.question.value = question;
+          throw err;
+        } finally { redraw(false); }
+      },
+    },
+    mount: (main) => {
+      main.querySelector('[data-scope]').addEventListener('change', (e) => {
+        const [kind, value] = e.target.value.split(':');
+        location.hash = `#/assistant?${kind === 'policy' ? 'policy' : 'type'}=${encodeURIComponent(value)}`;
+      });
+      const box = main.querySelector('textarea[name="question"]');
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); box.form.requestSubmit(); } });
+      redraw(false);
+    },
+  });
+});
 
 function coveragePanel(cv) {
   const rerun = html`<button class="btn btn-secondary btn-sm" data-action="recheck-coverage">${cv ? 'Re-run' : 'Run check'}</button>`;
@@ -675,10 +814,14 @@ route('/profile', { nav: 'profile' }, async (params, query, alive) => {
     return;
   }
   const a = me.address;
-  page({ title: 'Profile', subtitle: `Customer since ${fmt.date(me.created_at)}` }, html`<section class="grid-even">
+  page({
+    title: 'Profile',
+    subtitle: html`Customer since ${fmt.date(me.created_at)} · Identity ${badge(me.kyc_status, me.kyc_status === 'VERIFIED' ? 'Verified' : fmt.label(me.kyc_status))}`,
+  }, html`<section class="grid-even">
     <article class="card panel"><div class="panel-header"><h2>Your details</h2></div>
       <form data-form="profile"><div class="form-grid">
-        <label class="field full"><span>Full name</span><input name="full_name" required minlength="2" maxlength="100" value="${me.full_name}"></label>
+        <label class="field full"><span>Full name</span><input name="full_name" required minlength="2" maxlength="100" value="${me.full_name}"
+          ${me.kyc_status === 'VERIFIED' ? raw('readonly') : ''}>${me.kyc_status === 'VERIFIED' ? html`<small>Locked to your verified ID.</small>` : ''}</label>
         <label class="field"><span>Email</span><input value="${me.email}" disabled><small>Email can’t be changed.</small></label>
         <label class="field"><span>Mobile</span><input name="phone" required value="${me.phone}"></label>
         <label class="field"><span>Date of birth</span><input value="${fmt.date(me.date_of_birth)}" disabled></label>
@@ -772,11 +915,11 @@ route('/customers', { nav: 'customers', roles: ['ADMIN'] }, async (params, query
   }, html`<article class="card panel">
       <div class="panel-header"><h2>${data.total} ${data.total === 1 ? 'customer' : 'customers'}</h2>
         <div class="filters">${filterSelect('status', ['ACTIVE', 'DEACTIVATED'], query.status, 'All statuses')}</div></div>
-      ${data.items.length ? html`<div class="table-wrap"><table><thead><tr><th>Name</th><th>Contact</th><th>City</th><th>Status</th><th>Joined</th><th></th></tr></thead><tbody>
+      ${data.items.length ? html`<div class="table-wrap"><table><thead><tr><th>Name</th><th>Contact</th><th>City</th><th>Status</th><th>KYC</th><th>Joined</th><th></th></tr></thead><tbody>
         ${data.items.map((c) => html`<tr>
           <td><strong>${c.full_name}</strong><div class="muted small mono">${c.id}</div></td>
           <td>${c.email}<div class="muted small">${c.phone}</div></td>
-          <td>${c.address.city}</td><td>${badge(c.status)}</td><td class="small">${fmt.date(c.created_at)}</td>
+          <td>${c.address.city}</td><td>${badge(c.status)}</td><td>${badge(c.kyc_status)}</td><td class="small">${fmt.date(c.created_at)}</td>
           <td class="num"><a class="btn btn-secondary btn-sm" href="#/claims?customer_id=${c.id}">Claims</a>
             ${c.status === 'ACTIVE' ? html`<button class="btn btn-danger btn-sm" data-action="deactivate" data-id="${c.id}" data-name="${c.full_name}">Deactivate</button>` : ''}</td>
         </tr>`)}</tbody></table></div>${pager(data.total, 20, offset)}`
@@ -812,6 +955,78 @@ route('/customers', { nav: 'customers', roles: ['ADMIN'] }, async (params, query
         },
       }),
     },
+  });
+});
+
+/* ------------------------------------------------------------------ KYC (customer, FR-CUS-06) */
+route('/kyc', { nav: 'kyc', roles: ['CUSTOMER'] }, async (params, query, alive) => {
+  const [k, me] = await Promise.all([api('customer', 'customers/me/kyc'), api('customer', 'customers/me')]);
+  if (!alive()) return;
+  const verified = k.kyc_status === 'VERIFIED';
+  const status = html`<article class="card panel"><div class="panel-header"><h2>Status</h2>${badge(k.kyc_status, verified ? 'Verified' : fmt.label(k.kyc_status))}</div>
+    ${verified ? html`<dl class="kv"><dt>PAN</dt><dd class="mono">${k.pan_masked}</dd><dt>Aadhaar</dt><dd class="mono">${k.aadhaar_masked}</dd>
+        <dt>Verified</dt><dd>${fmt.datetime(k.verified_at)}</dd></dl>
+        <p class="muted small" style="margin:12px 0 0">You can buy policies and make claims. We keep only the last four characters of each number.</p>`
+      : html`<p class="prose small">We verify your identity once before you buy a policy or make a claim, so cover and payouts go to the right person.</p>
+        <ul class="small muted"><li>Your PAN and Aadhaar must be valid.</li><li>The name and date of birth must match your profile.</li>
+          <li>We never store the full numbers: only the last four characters.</li></ul>
+        ${k.kyc_status === 'FAILED' ? html`<div class="callout bad" style="margin-top:8px">Last attempt failed: ${k.failure_reasons.map(fmt.label).join(', ')}.</div>` : ''}`}
+  </article>`;
+  const form = verified ? '' : html`<article class="card panel"><div class="panel-header"><h2>Verify your identity</h2></div>
+    <form data-form="kyc"><div class="form-grid">
+      <label class="field"><span>PAN</span><input name="pan" required maxlength="12" placeholder="ABCPE1234F" autocomplete="off"
+        pattern=" *[A-Za-z]{5} *[0-9]{4} *[A-Za-z] *" title="10 characters: 5 letters, 4 digits, 1 letter" style="text-transform:uppercase"></label>
+      <label class="field"><span>Aadhaar number</span><input name="aadhaar_number" required maxlength="16" placeholder="1234 5678 9012" inputmode="numeric" autocomplete="off"
+        pattern=" *[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4} *" title="12 digits"></label>
+      <label class="field full"><span>Name as on your ID</span><input name="name_on_id" required minlength="2" maxlength="100" value="${me.full_name}">
+        <small>Must match the name on your profile.</small></label>
+      <label class="field"><span>Date of birth</span><input name="date_of_birth" type="date" required value="${me.date_of_birth}"></label>
+    </div><div class="form-actions"><button class="btn btn-primary">Verify</button></div></form></article>`;
+  page({ title: 'Identity (KYC)', subtitle: 'Needed once to buy a policy or make a claim.' },
+    html`<section class="grid-even">${status}${form}</section>`, {
+      forms: {
+        kyc: async (d) => {
+          await api('customer', 'customers/me/kyc', { method: 'POST', json: d });
+          toast('Identity verified. You can now buy policies and make claims.');
+          render();
+        },
+      },
+    });
+});
+
+/* ------------------------------------------------------------------ access log (admin, SEC-12) */
+const AUDITED_SERVICES = ['customer', 'policy', 'claim', 'document', 'fraud', 'notification'];
+route('/access-log', { nav: 'access-log', roles: ['ADMIN'] }, async (params, query, alive) => {
+  const offset = offsetOf(query);
+  const service = AUDITED_SERVICES.includes(query.service) ? query.service : 'claim';
+  const data = await api(service, 'access-log', {
+    query: { action: query.action, actor_id: query.actor_id, resource_id: query.resource_id, limit: 50, offset },
+  });
+  if (!alive()) return;
+  const rows = data.items.map((e) => html`<tr>
+    <td class="small">${fmt.datetime(e.occurred_at)}</td>
+    <td>${e.actor_id ? html`<span class="mono small">${e.actor_id}</span>` : html`<span class="muted small">anonymous</span>`}<div class="muted small">${e.actor_role || ''}</div></td>
+    <td>${badge(e.action, fmt.label(e.action))}</td>
+    <td class="small">${e.resource_type ? fmt.label(e.resource_type) : '—'}<div class="mono small muted">${e.resource_id || ''}</div></td>
+    <td class="small mono">${e.method || ''} ${e.route || ''}${e.detail ? html`<div class="muted">${e.detail}</div>` : ''}</td>
+    <td>${badge(e.outcome)}<div class="muted small">${e.status_code || ''}</div></td></tr>`);
+  page({ title: 'Access log', subtitle: 'Who viewed or changed which record, and which records were sent to an AI model (SEC-12).' }, html`
+    <article class="card panel">
+      <div class="panel-header"><h2>${data.total} ${data.total === 1 ? 'entry' : 'entries'}</h2>
+        <div class="filters">
+          <select data-filter="service" aria-label="Service">${options(AUDITED_SERVICES, service, Object.fromEntries(AUDITED_SERVICES.map((s) => [s, fmt.label(s) + ' service'])))}</select>
+          ${filterSelect('action', ['read', 'create', 'update', 'delete', 'ai_input'], query.action, 'All actions')}
+        </div></div>
+      <form data-form="search" class="filters" style="margin-bottom:12px">
+        <input name="actor_id" placeholder="Actor id (e.g. ai:claim-decision)" value="${query.actor_id || ''}" style="max-width:260px">
+        <input name="resource_id" placeholder="Record id" value="${query.resource_id || ''}" style="max-width:260px">
+        <button class="btn btn-secondary btn-sm">Search</button></form>
+      ${data.items.length ? html`<div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Request</th><th>Outcome</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>${pager(data.total, 50, offset)}`
+        : emptyState('No entries.', 'Nothing matches these filters yet.')}
+    </article>`, {
+    mount: bindFilters,
+    forms: { search: async (d) => { location.hash = hrefWith({ actor_id: d.actor_id, resource_id: d.resource_id, offset: '' }); } },
   });
 });
 

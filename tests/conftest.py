@@ -36,23 +36,33 @@ def customer_client(tmp_path: Path) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def policy_client(tmp_path: Path) -> Iterator[TestClient]:
-    """Same JWT issuer/audience/secret defaults as customer-service, so its tokens are accepted (AC-POL-18)."""
+def policy_client(tmp_path: Path, customer_client: TestClient) -> Iterator[TestClient]:
+    """Same JWT issuer/audience/secret defaults as customer-service, so its tokens are accepted (AC-POL-18).
+    The KYC check (POL-BR-27) goes over HTTP to the in-process customer-service with a real SYSTEM token."""
+    from insurance_shared.security import ServiceTokenProvider, TokenService, TokenSettings
+    from policy_service.infrastructure.customer_gateway import HttpCustomerKycGateway
+
     settings = PolicySettings(
         env="test",
         database_url=f"sqlite:///{(tmp_path / 'policy.db').as_posix()}",
         expiry_sweep_interval_seconds=0,
         log_level="WARNING",
     )
-    with TestClient(create_policy_app(settings)) as client:
+    tokens = TokenService(TokenSettings(settings.jwt_secret, settings.jwt_issuer, settings.jwt_audience))
+    kyc = HttpCustomerKycGateway(
+        "http://testserver", ServiceTokenProvider(tokens, "policy-service"), client=customer_client
+    )
+    with TestClient(create_policy_app(settings, customer_gateway=kyc)) as client:
         yield client
 
 
 @pytest.fixture
-def claim_client(tmp_path: Path, policy_client: TestClient) -> Iterator[TestClient]:
-    """claim-service whose policy lookups go over HTTP to the in-process policy-service, with a real SYSTEM token."""
+def claim_client(tmp_path: Path, policy_client: TestClient, customer_client: TestClient) -> Iterator[TestClient]:
+    """claim-service whose policy (and customer, CLM-BR-31) lookups go over HTTP to the in-process services, with a
+    real SYSTEM token."""
     from claim_service.config import ClaimSettings
     from claim_service.infrastructure.coverage import HttpWordingRetriever, RagCoverageChecker
+    from claim_service.infrastructure.customer_gateway import HttpCustomerGateway
     from claim_service.infrastructure.policy_gateway import HttpPolicyGateway
     from claim_service.main import create_app as create_claim_app
     from insurance_ai.coverage_check import CoverageCheckAgent
@@ -70,7 +80,11 @@ def claim_client(tmp_path: Path, policy_client: TestClient) -> Iterator[TestClie
         HttpWordingRetriever("http://testserver", ServiceTokenProvider(tokens, "claim-service"), client=policy_client),
         CoverageCheckAgent(backend="rules"),
     )
-    with TestClient(create_claim_app(settings, policy_gateway=gateway, coverage_checker=coverage)) as client:
+    customers = HttpCustomerGateway(
+        "http://testserver", ServiceTokenProvider(tokens, "claim-service"), client=customer_client
+    )
+    app = create_claim_app(settings, policy_gateway=gateway, coverage_checker=coverage, customer_gateway=customers)
+    with TestClient(app) as client:
         yield client
 
 
@@ -111,3 +125,29 @@ def notification_client(tmp_path: Path) -> Iterator[TestClient]:
     )
     with TestClient(create_notification_app(settings)) as client:
         yield client
+
+
+@pytest.fixture
+def complete_kyc(customer_client: TestClient):  # type: ignore[no-untyped-def]
+    """FR-CUS-06: verify a registered customer's KYC with valid, unique PAN / Aadhaar numbers built from the
+    registration payload (POL-BR-27 and CLM-BR-37 block buying and claiming until this is done)."""
+    import random
+
+    from customer_service.domain.kyc import verhoeff_check_digit
+
+    def _complete(headers: dict[str, str], registration: dict) -> dict:
+        surname = registration["full_name"].split()[-1]
+        rng = random.Random()
+        pan = f"ABCP{surname[0].upper()}{rng.randint(0, 9999):04d}Z"
+        partial = str(rng.randint(2, 9)) + "".join(str(rng.randint(0, 9)) for _ in range(10))
+        body = {
+            "pan": pan,
+            "aadhaar_number": partial + verhoeff_check_digit(partial),
+            "name_on_id": registration["full_name"],
+            "date_of_birth": registration["date_of_birth"],
+        }
+        response = customer_client.post("/api/v1/customers/me/kyc", headers=headers, json=body)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    return _complete

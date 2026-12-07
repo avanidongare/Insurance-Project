@@ -13,6 +13,9 @@ from customer_service.api.schemas import (
     CustomerPage,
     CustomerResponse,
     HealthResponse,
+    InternalCustomerResponse,
+    KycRequest,
+    KycResponse,
     LoginRequest,
     ProblemDetail,
     RegisterCustomerRequest,
@@ -20,7 +23,12 @@ from customer_service.api.schemas import (
     TokenResponse,
     UpdateCustomerRequest,
 )
-from customer_service.application.dto import CreateStaffCommand, RegisterCustomerCommand, UpdateCustomerCommand
+from customer_service.application.dto import (
+    CreateStaffCommand,
+    RegisterCustomerCommand,
+    SubmitKycCommand,
+    UpdateCustomerCommand,
+)
 from customer_service.application.services import CustomerApplicationService
 from customer_service.domain.entities import AccountStatus
 from insurance_shared.security.fastapi_auth import get_current_principal, require_roles
@@ -40,10 +48,12 @@ CustomerPrincipal = Annotated[Principal, Depends(require_roles(Role.CUSTOMER))]
 AnyPrincipal = Annotated[Principal, Depends(get_current_principal)]
 AdminPrincipal = Annotated[Principal, Depends(require_roles(Role.ADMIN))]
 ReaderPrincipal = Annotated[Principal, Depends(require_roles(Role.CUSTOMER, Role.ADJUSTER, Role.ADMIN))]
+SystemPrincipal = Annotated[Principal, Depends(require_roles(Role.SYSTEM))]
 
 customers = APIRouter(prefix="/api/v1/customers", tags=["customers"])
 auth = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 staff = APIRouter(prefix="/api/v1/staff", tags=["staff"])
+internal = APIRouter(prefix="/internal", tags=["internal"])
 health = APIRouter(tags=["health"])
 
 
@@ -122,6 +132,29 @@ def change_password(body: ChangePasswordRequest, principal: AnyPrincipal, servic
 
 
 @customers.get(
+    "/me/kyc",
+    response_model=KycResponse,
+    summary="Get own KYC status (FR-CUS-06, CUS-BR-25)",
+    responses=_problem(401, 403),
+)
+def get_my_kyc(principal: CustomerPrincipal, service: Service) -> KycResponse:
+    return KycResponse.from_record(service.get_own_kyc(principal))
+
+
+@customers.post(
+    "/me/kyc",
+    response_model=KycResponse,
+    summary="Submit KYC, verified automatically (FR-CUS-06, CUS-BR-21-24)",
+    responses=_problem(401, 403, 409, 422, 429),
+)
+def submit_my_kyc(body: KycRequest, principal: CustomerPrincipal, service: Service) -> KycResponse:
+    command = SubmitKycCommand(
+        pan=body.pan, aadhaar_number=body.aadhaar_number, name_on_id=body.name_on_id, date_of_birth=body.date_of_birth
+    )
+    return KycResponse.from_record(service.submit_kyc(principal, command))
+
+
+@customers.get(
     "",
     response_model=CustomerPage,
     summary="List customers (ADMIN, FR-CUS-05)",
@@ -176,6 +209,16 @@ def create_staff(body: CreateStaffRequest, _: AdminPrincipal, service: Service) 
         )
     )
     return StaffResponse.from_account(account)
+
+
+@internal.get(
+    "/customers/{customer_id}",
+    response_model=InternalCustomerResponse,
+    summary="Customer status lookup for claim-service (SYSTEM, CUS-BR-20)",
+    responses=_problem(401, 403, 404),
+)
+def internal_get_customer(customer_id: str, _: SystemPrincipal, service: Service) -> InternalCustomerResponse:
+    return InternalCustomerResponse.from_view(service.get_internal(customer_id))
 
 
 @health.get("/health", response_model=HealthResponse, summary="Liveness probe")

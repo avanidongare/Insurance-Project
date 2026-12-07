@@ -6,9 +6,10 @@ class DomainError(Exception):
     error_type: str = "bad_request"
     title: str = "Bad Request"
 
-    def __init__(self, detail: str, *, error_type: str | None = None) -> None:
+    def __init__(self, detail: str, *, error_type: str | None = None, errors: list[dict] | None = None) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.errors = errors  # optional field-level errors, e.g. [{"loc": ["body", "claim_amount"], ...}]
         if error_type is not None:
             self.error_type = error_type
 
@@ -53,6 +54,12 @@ class Conflict(DomainError):
     status_code = 409
     error_type = "conflict"
     title = "Conflict"
+
+
+class TooManyRequests(DomainError):
+    status_code = 429
+    error_type = "too_many_requests"
+    title = "Too Many Requests"
 
 
 class ServiceUnavailable(DomainError):

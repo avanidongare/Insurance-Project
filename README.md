@@ -48,7 +48,7 @@ insurance-platform/
 │                            performance (latency smoke + Locust)
 ├── scripts/                 quality gates, AI evals, baseline, Promptfoo export, OpenAPI export
 ├── web/                     SPA front end (vanilla JS, no build) + same-origin proxy to the services (server.py)
-├── docker-compose.yml       RabbitMQ + implemented services
+├── docker-compose.yml       RabbitMQ + implemented services + web UI (images: <namespace>/insurance-*)
 └── .github/workflows/ci.yml Lint → Unit → Integration → Contract → AI harness → Security → Docker
 ```
 
@@ -119,10 +119,26 @@ policy-service re-reads the container every 5 minutes, so an uploaded wording go
 Restart `run_local.py` after editing `.env`; it prints which settings it loaded (names only, never values).
 
 ### 5. Run the full stack with Docker
+Put a shared `JWT_SECRET` (>= 32 bytes, e.g. `python -c "import secrets; print(secrets.token_hex(32))"`) in `.env`,
+then:
 ```bash
-JWT_SECRET=$(openssl rand -hex 32) docker compose up --build    # RabbitMQ + all six services, one container each
+docker compose up -d --build     # RabbitMQ + six services + web UI, one container each
+docker compose ps                # every container should become "healthy"
 ```
-The web app is not containerised; run `python web/server.py` against it as in step 3.
+Open the UI (including the **Policy assistant** chatbot) at http://localhost:3000. The `web` container proxies to the
+services by their compose hostnames (`<SERVICE>_SERVICE_URL`). RabbitMQ's management UI uses host port `15672` by
+default; if another local stack already uses it, set `RABBITMQ_MANAGEMENT_PORT` (for example, `15673`).
+
+### 5b. Publish the images to Docker Hub and deploy them
+Every image is named `<namespace>/insurance-<service>:<tag>` (seven images: six services + `insurance-web`).
+```bash
+docker login -u <dockerhub-user>                                     # password = a Docker Hub access token
+python scripts/docker_publish.py --namespace <dockerhub-user> --push  # build, tag (:latest + :<git-sha>), push
+# deploy on any Docker host from the registry (no source needed besides docker-compose.yml and .env):
+#   DOCKERHUB_NAMESPACE=<dockerhub-user> IMAGE_TAG=latest in .env, then
+docker compose pull && docker compose up -d
+```
+Images hold no secrets: `JWT_SECRET`, API keys and storage credentials are passed at run time from `.env`.
 
 ### 6. Tests and quality gates
 ```bash

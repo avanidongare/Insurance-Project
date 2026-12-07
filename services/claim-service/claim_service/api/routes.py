@@ -8,9 +8,11 @@ from sqlalchemy import text
 
 from claim_service import SERVICE_NAME
 from claim_service.api.schemas import (
+    AvailableCoverResponse,
     ClaimPage,
     ClaimResponse,
     CoverageResponse,
+    DecisionRecommendationResponse,
     HealthResponse,
     HistoryEntryResponse,
     PolicyId,
@@ -40,6 +42,7 @@ Reader = Annotated[Principal, Depends(require_roles(Role.CUSTOMER, Role.ADJUSTER
 Staff = Annotated[Principal, Depends(require_roles(Role.ADJUSTER, Role.ADMIN))]
 
 claims = APIRouter(prefix="/api/v1/claims", tags=["claims"])
+policies = APIRouter(prefix="/api/v1/policies", tags=["claims"])
 health = APIRouter(tags=["health"])
 
 
@@ -66,6 +69,7 @@ def submit_claim(body: SubmitClaimRequest, principal: Customer, service: Service
             claim_amount=body.claim_amount,
             fir_number=body.fir_number,
             has_witness=body.has_witness,
+            injury_involved=body.injury_involved,
         ),
     )
     response.headers["Location"] = f"/api/v1/claims/{claim.id}"
@@ -132,6 +136,26 @@ def recheck_claim_coverage(claim_id: str, principal: Staff, service: Service) ->
     return CoverageResponse.of(service.recheck_coverage(principal, claim_id))
 
 
+@claims.get(
+    "/{claim_id}/decision-recommendation",
+    response_model=DecisionRecommendationResponse,
+    summary="Advisory AI decision recommendation: ACCEPT / REJECT / REFER (FR-CLM-08, staff)",
+    responses=_problem(401, 403, 404),
+)
+def get_decision_recommendation(claim_id: str, principal: Staff, service: Service) -> DecisionRecommendationResponse:
+    return DecisionRecommendationResponse.of(service.get_decision(principal, claim_id))
+
+
+@claims.post(
+    "/{claim_id}/decision-recommendation",
+    response_model=DecisionRecommendationResponse,
+    summary="Run the AI decision recommendation on a claim in review (FR-CLM-08, staff)",
+    responses=_problem(401, 403, 404, 409, 503),
+)
+def run_decision_recommendation(claim_id: str, principal: Staff, service: Service) -> DecisionRecommendationResponse:
+    return DecisionRecommendationResponse.of(service.recommend_decision(principal, claim_id))
+
+
 @claims.post(
     "/{claim_id}/transitions",
     response_model=ClaimResponse,
@@ -167,3 +191,22 @@ def readiness(request: Request) -> HealthResponse | JSONResponse:
     except Exception:  # noqa: BLE001 - any DB failure means "not ready"
         return JSONResponse({"status": "unavailable", "service": SERVICE_NAME}, status_code=503)
     return HealthResponse(status="ready", service=SERVICE_NAME)
+
+
+@policies.get(
+    "/{policy_id}/available-cover",
+    response_model=AvailableCoverResponse,
+    summary="Remaining cover of a policy for the claim form (FR-CLM-09, CLM-BR-38/39)",
+    responses=_problem(401, 403, 404, 422, 503),
+)
+def available_cover(policy_id: PolicyId, principal: Reader, service: Service) -> AvailableCoverResponse:
+    c = service.available_cover(principal, policy_id)
+    return AvailableCoverResponse(
+        policy_id=c.policy_id,
+        sum_insured=c.sum_insured,
+        approved_amount=c.approved_amount,
+        pending_amount=c.pending_amount,
+        available_cover=c.available_cover,
+        term_start=c.term_start,
+        term_end=c.term_end,
+    )

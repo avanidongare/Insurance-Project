@@ -1,5 +1,5 @@
 {
-  "_updated_at": "2026-12-02T07:01:47.559270+00:00",
+  "_updated_at": "2026-12-03T06:54:03.825271+00:00",
   "claim_classification": {
     "rules": {
       "dataset_version": "1.0.0",
@@ -8,7 +8,7 @@
         "precision": 0.9583
       },
       "prompt_version": "claim-classification-v1.0.0",
-      "recorded_at": "2026-12-02T07:01:47.501604+00:00",
+      "recorded_at": "2026-12-03T06:54:03.741481+00:00",
       "strict_passing_cases": [
         "CC-001",
         "CC-002",
@@ -38,6 +38,48 @@
       ]
     }
   },
+  "claim_decision": {
+    "rules": {
+      "dataset_version": "1.0.0",
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0
+      },
+      "prompt_version": "claim-decision-v1.0.0",
+      "recorded_at": "2026-12-03T06:54:03.825068+00:00",
+      "strict_passing_cases": [
+        "CD-001",
+        "CD-002",
+        "CD-003",
+        "CD-004",
+        "CD-005",
+        "CD-006",
+        "CD-007",
+        "CD-008",
+        "CD-009",
+        "CD-010",
+        "CD-011",
+        "CD-012",
+        "CD-013",
+        "CD-014",
+        "CD-015",
+        "CD-016",
+        "CD-017",
+        "CD-018",
+        "CD-019",
+        "CD-020",
+        "CD-021",
+        "CD-022",
+        "CD-023",
+        "CD-024",
+        "CD-025",
+        "CD-026",
+        "CD-027",
+        "CD-028",
+        "CD-029"
+      ]
+    }
+  },
   "coverage_check": {
     "rules": {
       "dataset_version": "1.0.0",
@@ -46,7 +88,7 @@
         "precision": 0.9722
       },
       "prompt_version": "coverage-check-v1.0.0",
-      "recorded_at": "2026-12-02T07:01:47.559045+00:00",
+      "recorded_at": "2026-12-03T06:54:03.816586+00:00",
       "strict_passing_cases": [
         "CV-001",
         "CV-002",
@@ -77,13 +119,13 @@
   },
   "document_validation": {
     "rules": {
-      "dataset_version": "1.0.0",
+      "dataset_version": "1.1.0",
       "metrics": {
         "accuracy": 1.0,
         "precision": 1.0
       },
-      "prompt_version": "document-validation-v1.0.0",
-      "recorded_at": "2026-12-02T07:01:47.533764+00:00",
+      "prompt_version": "document-validation-v1.2.0",
+      "recorded_at": "2026-12-03T06:54:03.786711+00:00",
       "strict_passing_cases": [
         "DV-001",
         "DV-002",
@@ -102,7 +144,19 @@
         "DV-015",
         "DV-016",
         "DV-017",
-        "DV-018"
+        "DV-018",
+        "DV-019",
+        "DV-020",
+        "DV-021",
+        "DV-022",
+        "DV-023",
+        "DV-024",
+        "DV-025",
+        "DV-026",
+        "DV-027",
+        "DV-028",
+        "DV-029",
+        "DV-030"
       ]
     }
   },
@@ -114,7 +168,7 @@
         "precision": 1.0
       },
       "prompt_version": "fraud-detection-v1.0.0",
-      "recorded_at": "2026-12-02T07:01:47.521354+00:00",
+      "recorded_at": "2026-12-03T06:54:03.762733+00:00",
       "strict_passing_cases": [
         "FD-001",
         "FD-002",
@@ -134,6 +188,45 @@
         "FD-017",
         "FD-018",
         "FD-019"
+      ]
+    }
+  },
+  "policy_assistant": {
+    "rules": {
+      "prompt_version": "policy-assistant-v1.0.0",
+      "dataset_version": "1.0.0",
+      "recorded_at": "2026-12-07T09:10:28.913027+00:00",
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 0.875
+      },
+      "strict_passing_cases": [
+        "PA-001",
+        "PA-002",
+        "PA-004",
+        "PA-005",
+        "PA-007",
+        "PA-008",
+        "PA-009",
+        "PA-010",
+        "PA-011",
+        "PA-012",
+        "PA-015",
+        "PA-016",
+        "PA-017",
+        "PA-018",
+        "PA-019",
+        "PA-020",
+        "PA-021",
+        "PA-022",
+        "PA-023",
+        "PA-024",
+        "PA-027",
+        "PA-028",
+        "PA-029",
+        "PA-030",
+        "PA-031",
+        "PA-032"
       ]
     }
   }

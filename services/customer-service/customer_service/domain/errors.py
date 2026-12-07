@@ -1,4 +1,12 @@
-from insurance_shared.errors import BadRequest, BusinessRuleViolation, Conflict, Forbidden, NotFound, Unauthorized
+from insurance_shared.errors import (
+    BadRequest,
+    BusinessRuleViolation,
+    Conflict,
+    Forbidden,
+    NotFound,
+    TooManyRequests,
+    Unauthorized,
+)
 
 
 class EmailAlreadyRegistered(Conflict):
@@ -63,3 +71,39 @@ class PasswordReuse(BusinessRuleViolation):
 
     def __init__(self) -> None:
         super().__init__("The new password must differ from the current password.")
+
+
+# ---------------------------------------------------------------- KYC (CUS-BR-21…24)
+class KycVerificationFailed(BusinessRuleViolation):
+    error_type = "kyc_verification_failed"
+
+    def __init__(self, errors: list[dict]) -> None:
+        super().__init__("KYC verification failed. Check the highlighted fields.", errors=errors)
+
+
+class KycAlreadyVerified(Conflict):
+    error_type = "kyc_already_verified"
+
+    def __init__(self) -> None:
+        super().__init__("Your KYC is already verified.")
+
+
+class KycIdentityInUse(Conflict):
+    error_type = "kyc_identity_in_use"
+
+    def __init__(self) -> None:
+        super().__init__("This PAN or Aadhaar is already verified on another account.")
+
+
+class KycAttemptsExceeded(TooManyRequests):
+    error_type = "kyc_attempts_exceeded"
+
+    def __init__(self) -> None:
+        super().__init__("Too many failed KYC attempts. Try again 24 hours after your first failed attempt.")
+
+
+class KycNameLocked(Conflict):
+    error_type = "kyc_name_locked"
+
+    def __init__(self) -> None:
+        super().__init__("Your name is bound to your verified KYC and cannot be changed.")

@@ -12,9 +12,16 @@ from customer_service.application.dto import (
     LoginResult,
     Page,
     RegisterCustomerCommand,
+    SubmitKycCommand,
     UpdateCustomerCommand,
 )
-from customer_service.application.ports import Clock, PasswordHasherPort, TokenIssuerPort, UnitOfWork
+from customer_service.application.ports import (
+    Clock,
+    IdentityHasher,
+    PasswordHasherPort,
+    TokenIssuerPort,
+    UnitOfWork,
+)
 from customer_service.domain.entities import Account, AccountStatus, CustomerProfile, new_id
 from customer_service.domain.errors import (
     AccountDeactivated,
@@ -23,8 +30,14 @@ from customer_service.domain.errors import (
     EmailAlreadyRegistered,
     InvalidCredentials,
     InvalidCurrentPassword,
+    KycAlreadyVerified,
+    KycAttemptsExceeded,
+    KycIdentityInUse,
+    KycNameLocked,
+    KycVerificationFailed,
     PasswordReuse,
 )
+from customer_service.domain.kyc import KycRecord, kyc_failures, normalize_aadhaar, normalize_pan
 from customer_service.domain.rules import normalize_email, validate_date_of_birth, validate_password_policy
 from insurance_shared.errors import ValidationFailed
 from insurance_shared.messaging.envelope import EventEnvelope
@@ -47,8 +60,10 @@ class CustomerApplicationService:
         tokens: TokenIssuerPort,
         clock: Clock,
         policy: SecurityPolicy | None = None,
+        identity_hasher: IdentityHasher | None = None,
     ) -> None:
         self._uow_factory = uow_factory
+        self._identity_hasher = identity_hasher
         self._hasher = hasher
         self._tokens = tokens
         self._clock = clock
@@ -146,6 +161,13 @@ class CustomerApplicationService:
         now = self._clock()
         with self._uow_factory() as uow:
             view = self._load_own(uow, principal)
+            if (
+                cmd.full_name is not None
+                and view.kyc is not None
+                and view.kyc.is_verified
+                and cmd.full_name != view.profile.full_name
+            ):
+                raise KycNameLocked()  # CUS-BR-24: the name is bound to the verified ID
             changed = view.profile.apply_update(now, full_name=cmd.full_name, phone=cmd.phone, address=cmd.address)
             if changed:
                 if "full_name" in changed:
@@ -187,6 +209,64 @@ class CustomerApplicationService:
             uow.commit()
         logger.info("password changed", extra={"account_id": principal.subject})
 
+    # ------------------------------------------------------------------ KYC (FR-CUS-06)
+    def get_own_kyc(self, principal: Principal) -> KycRecord:
+        """CUS-BR-25."""
+        with self._uow_factory() as uow:
+            view = self._load_own(uow, principal)
+        return view.kyc or KycRecord(customer_id=view.profile.id)
+
+    def submit_kyc(self, principal: Principal, cmd: SubmitKycCommand) -> KycRecord:
+        """CUS-BR-21…24: automatic verification; a failed attempt is stored, then reported per field."""
+        if self._identity_hasher is None:
+            raise RuntimeError("KYC needs an IdentityHasher")
+        now = self._clock()
+        pan, aadhaar = normalize_pan(cmd.pan), normalize_aadhaar(cmd.aadhaar_number)
+        with self._uow_factory() as uow:
+            view = self._load_own(uow, principal)
+            record = view.kyc or KycRecord(customer_id=view.profile.id)
+            if record.is_verified:
+                raise KycAlreadyVerified()
+            if record.attempts_exhausted(now):
+                raise KycAttemptsExceeded()
+            failures = kyc_failures(
+                pan=pan,
+                aadhaar=aadhaar,
+                name_on_id=cmd.name_on_id,
+                date_of_birth=cmd.date_of_birth,
+                profile_name=view.profile.full_name,
+                profile_dob=view.profile.date_of_birth,
+            )
+            if not failures:
+                pan_digest = self._identity_hasher.digest("pan", pan)
+                aadhaar_digest = self._identity_hasher.digest("aadhaar", aadhaar)
+                if uow.kyc.verified_identity_exists(
+                    pan_digest=pan_digest, aadhaar_digest=aadhaar_digest, exclude_customer_id=record.customer_id
+                ):
+                    raise KycIdentityInUse()  # CUS-BR-23
+                record.verify(now, pan=pan, aadhaar=aadhaar, pan_digest=pan_digest, aadhaar_digest=aadhaar_digest)
+                uow.kyc.save(record)
+                uow.add_event(
+                    EventEnvelope.create(
+                        "customer.kyc_verified", SERVICE_NAME, {"customer_id": record.customer_id}, occurred_at=now
+                    )
+                )
+                uow.commit()
+                logger.info("kyc verified", extra={"event": "customer.kyc_verified", "customer_id": record.customer_id})
+                return record
+            record.register_failure(now, [f.code for f in failures])
+            uow.kyc.save(record)
+            uow.commit()
+        logger.warning(
+            "kyc verification failed",
+            extra={
+                "customer_id": record.customer_id,
+                "reasons": record.failure_reasons,
+                "attempt": record.failed_attempts,
+            },
+        )
+        raise KycVerificationFailed([{"loc": ["body", f.field], "msg": f.message, "type": f.code} for f in failures])
+
     # ------------------------------------------------------------------ staff / admin
     def get_customer(self, principal: Principal, customer_id: str) -> CustomerView:
         """CUS-BR-11: customers see only themselves (IDOR -> 404)."""
@@ -195,11 +275,17 @@ class CustomerApplicationService:
         with self._uow_factory() as uow:
             return self._load(uow, customer_id)
 
+    def get_internal(self, customer_id: str) -> CustomerView:
+        """CUS-BR-20: SYSTEM lookup (role enforced at the API boundary); the response exposes status and tenure only."""
+        with self._uow_factory() as uow:
+            return self._load(uow, customer_id)
+
     def list_customers(self, *, limit: int, offset: int, status: AccountStatus | None) -> Page[CustomerView]:
         """FR-CUS-05 (ADMIN only — enforced at the API boundary and re-checked by role there)."""
         with self._uow_factory() as uow:
             rows, total = uow.customers.list(limit=limit, offset=offset, status=status)
-        return Page([CustomerView(p, a) for p, a in rows], total, limit, offset)
+            views = [CustomerView(p, a, uow.kyc.get(p.id)) for p, a in rows]
+        return Page(views, total, limit, offset)
 
     def deactivate_customer(self, principal: Principal, customer_id: str) -> CustomerView:
         """CUS-BR-10, CUS-BR-13."""
@@ -261,7 +347,7 @@ class CustomerApplicationService:
         account = uow.accounts.get(customer_id) if profile else None
         if profile is None or account is None:
             raise CustomerNotFound()
-        return CustomerView(profile, account)
+        return CustomerView(profile, account, uow.kyc.get(customer_id))
 
     def _load_own(self, uow: UnitOfWork, principal: Principal) -> CustomerView:
         view = self._load(uow, principal.subject)

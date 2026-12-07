@@ -6,9 +6,12 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
 
+from insurance_shared.audit import AccessAuditor
 from insurance_shared.clock import utcnow
 from insurance_shared.db import create_db_engine, create_session_factory
+from insurance_shared.fastapi_audit import AccessAuditMiddleware, access_log_router
 from insurance_shared.fastapi_errors import install_exception_handlers
+from insurance_shared.http_guard import GuardPolicy, RouteRule, SecurityGuardMiddleware
 from insurance_shared.logging import configure_logging
 from insurance_shared.messaging.consumer import RabbitMQConsumer
 from insurance_shared.middleware import CorrelationIdMiddleware
@@ -19,11 +22,13 @@ from notification_service.application.ports import Clock, Sender
 from notification_service.application.services import NotificationApplicationService
 from notification_service.config import NotificationSettings
 from notification_service.domain.entities import Channel
-from notification_service.infrastructure.orm import Base
+from notification_service.infrastructure.orm import AccessAuditRow, Base
 from notification_service.infrastructure.repositories import SqlUnitOfWork
 from notification_service.infrastructure.senders import LoggingSender
 
 logger = logging.getLogger(__name__)
+
+SECURITY_ROUTES: tuple[RouteRule, ...] = ()  # SEC-15: default rate limit only
 
 
 def create_app(
@@ -80,9 +85,13 @@ def create_app(
     app.state.token_service = token_service
     app.state.notification_service = service
 
+    app.state.access_auditor = AccessAuditor(session_factory, AccessAuditRow, clock)  # SEC-12, NOT-BR-14
+
+    app.add_middleware(SecurityGuardMiddleware, policy=GuardPolicy.from_settings(settings, SECURITY_ROUTES))
+    app.add_middleware(AccessAuditMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     install_exception_handlers(app)
-    for router in (routes.notifications, routes.health):
+    for router in (routes.notifications, routes.health, access_log_router()):
         app.include_router(router)
     return app
 

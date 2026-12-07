@@ -38,7 +38,9 @@ docker run -p 8001:8001 -e JWT_SECRET=$(openssl rand -hex 32) -v customer-data:/
 | `PASSWORD_HASH_ITERATIONS` | 600000 | ≥ 600000 enforced in production |
 | `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCKOUT_MINUTES` | 5 / 15 | CUS-BR-08 |
 | `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | unset | CUS-BR-15 |
+| `KYC_HASH_KEY` | dev value (refused in production) | HMAC key for PAN / Aadhaar digests, ≥ 32 bytes (CUS-BR-23, SEC-14) |
 | `MESSAGING_BACKEND` | `memory` | `rabbitmq` to publish to `RABBITMQ_URL` |
+| `RATE_LIMIT_PER_MINUTE` / `AUTH_RATE_LIMIT_PER_MINUTE` / `AI_RATE_LIMIT_PER_MINUTE` / `MAX_REQUEST_BYTES` / `RATE_LIMIT_ENABLED` | 300 / 20 / 20 / 1 MiB / true | HTTP security guardrails (SEC-15) |
 
 ## Code layout (Clean Architecture)
 

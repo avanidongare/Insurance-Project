@@ -6,7 +6,7 @@ from typing import Self
 
 from claim_service.application.dto import SubmitClaimCommand
 from claim_service.application.services import ClaimApplicationService
-from claim_service.domain.entities import Claim
+from claim_service.domain.entities import Claim, CustomerSnapshot
 from claim_service.domain.rules import PolicySnapshot
 from insurance_shared.messaging import EventEnvelope
 from insurance_shared.security import Principal, Role
@@ -25,9 +25,19 @@ POLICY = PolicySnapshot(
 )
 
 
+class _VerifiedCustomers:
+    """CLM-BR-37 stand-in: every claimant has VERIFIED KYC."""
+
+    def get_customer(self, customer_id: str) -> CustomerSnapshot:
+        return CustomerSnapshot(customer_id, "ACTIVE", date(2024, 1, 10), "VERIFIED")
+
+
 class FakeClaims:
     def __init__(self) -> None:
         self.saved: dict[str, Claim] = {}
+
+    def cover_totals(self, *_: object) -> tuple[Decimal, Decimal]:
+        return Decimal("0.00"), Decimal("0.00")
 
     def exists_non_rejected(self, policy_id: str, incident_date: date) -> bool:
         return False
@@ -71,7 +81,13 @@ def test_classifier_failure_is_non_blocking() -> None:
     """CLM-BR-13 / BR-13: AI is advisory; an outage never blocks a submission."""
     claims = FakeClaims()
     uow = FakeUow(claims)
-    service = ClaimApplicationService(lambda: uow, StaticGateway(), ExplodingClassifier(), clock=lambda: NOW)  # type: ignore[arg-type,return-value]
+    service = ClaimApplicationService(  # type: ignore[arg-type]
+        lambda: uow,  # type: ignore[arg-type,return-value]
+        StaticGateway(),  # type: ignore[arg-type]
+        ExplodingClassifier(),  # type: ignore[arg-type]
+        clock=lambda: NOW,
+        customer_gateway=_VerifiedCustomers(),
+    )
     claim = service.submit(
         Principal("c1", Role.CUSTOMER),
         SubmitClaimCommand(

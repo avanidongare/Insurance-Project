@@ -10,7 +10,7 @@ import pytest
 
 from claim_service.application.dto import SubmitClaimCommand
 from claim_service.application.services import ClaimApplicationService
-from claim_service.domain.entities import Claim, CoverageAssessment, CoverageVerdict
+from claim_service.domain.entities import Claim, CoverageAssessment, CoverageVerdict, CustomerSnapshot
 from claim_service.domain.errors import ClaimNotFound, CoverageCheckUnavailable
 from claim_service.domain.rules import PolicySnapshot
 from claim_service.infrastructure.coverage import (
@@ -80,6 +80,13 @@ def test_http_wording_retriever_transport_error() -> None:
         _retriever(handler).search(policy_type="COMPREHENSIVE", query="q", category=None, k=6)
 
 
+class _VerifiedCustomers:
+    """CLM-BR-37 stand-in: every claimant has VERIFIED KYC."""
+
+    def get_customer(self, customer_id: str) -> CustomerSnapshot:
+        return CustomerSnapshot(customer_id, "ACTIVE", date(2024, 1, 10), "VERIFIED")
+
+
 class StaticRetriever:
     def search(self, **_: object) -> RetrievedWording:
         return RetrievedWording("PW-1", [PolicyClause.model_validate(PASSAGE)])
@@ -113,6 +120,9 @@ POLICY = PolicySnapshot(
 class FakeClaims:
     def __init__(self) -> None:
         self.saved: dict[str, Claim] = {}
+
+    def cover_totals(self, *_: object) -> tuple[Decimal, Decimal]:
+        return Decimal("0.00"), Decimal("0.00")
 
     def exists_non_rejected(self, policy_id: str, incident_date: date) -> bool:
         return False
@@ -173,7 +183,14 @@ class SwitchableChecker:
 
 def _service(checker: SwitchableChecker | None) -> tuple[ClaimApplicationService, FakeUow]:
     uow = FakeUow()
-    service = ClaimApplicationService(lambda: uow, Gateway(), None, clock=lambda: NOW, coverage_checker=checker)  # type: ignore[arg-type,return-value]
+    service = ClaimApplicationService(  # type: ignore[arg-type]
+        lambda: uow,  # type: ignore[arg-type,return-value]
+        Gateway(),  # type: ignore[arg-type]
+        None,
+        clock=lambda: NOW,
+        coverage_checker=checker,
+        customer_gateway=_VerifiedCustomers(),
+    )
     return service, uow
 
 

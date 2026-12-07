@@ -15,3 +15,7 @@
 | AC-FRD-11 | **Given** several assessments **When** listing with `review_status=PENDING` **Then** only pending ones, highest score first; `risk_level` and `requires_manual_review` filters work. | FRD-BR-09 |
 | AC-FRD-12 | **Given** v1 and v2 **Then** `versions` lists both with trigger, backend and score; assessment detail shows the latest. | FRD-BR-10 |
 | AC-FRD-13 | **End-to-end:** a ₹1,50,000 claim requires review; adjuster CLEARS in fraud-service; a duplicate FIR upload re-opens it; claim approval is blocked (`fraud_review_pending`) until a second CLEARED review of v2, then succeeds. | BR-04, claim-service v1.2 |
+| AC-FRD-14 | **Given** the LLM backend omits factual flags (FREQUENT_CLAIMS, DUPLICATE_DOCUMENT) **Then** they are raised from the facts, the score equals the rules score and `omitted_flag:<CODE>` is audited (FRD-BR-13) |
+| AC-FRD-15 | **Given** `AI_BACKEND=llm` and `FRAUD_AI_BACKEND=rules` **When** the service starts **Then** fraud scoring uses the rules backend and no LLM client is built (FRD-BR-04) |
+| AC-FRD-16 | **Given** `FRAUD_AI_BACKEND=llm` **When** `claim.submitted` is consumed **Then** one `ai_input` row for the claim is recorded; with `rules` none. Review and queue reads are recorded; GET /access-log is ADMIN only. | FRD-BR-14, SEC-12 |
+| AC-FRD-17 | **Given** any `/api/v1` request **When** it completes **Then** it carries the SEC-15 headers; a body that is not JSON on the review endpoint returns 415. | FRD-BR-15, SEC-15 |

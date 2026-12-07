@@ -25,7 +25,9 @@ def _wire(notification_client, *producers) -> None:  # type: ignore[no-untyped-d
             producer.app.state.publisher.subscribe(event_type, service.handle_event)
 
 
-def test_customer_sees_lifecycle_in_inbox(customer_client, policy_client, claim_client, notification_client) -> None:
+def test_customer_sees_lifecycle_in_inbox(
+    customer_client, policy_client, claim_client, notification_client, complete_kyc
+) -> None:
     _wire(notification_client, customer_client, policy_client, claim_client)
     today = business_date(datetime.now(UTC)).isoformat()
 
@@ -34,6 +36,7 @@ def test_customer_sees_lifecycle_in_inbox(customer_client, policy_client, claim_
         "/api/v1/auth/token", json={"email": CUSTOMER["email"], "password": CUSTOMER["password"]}
     )
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    complete_kyc(headers, CUSTOMER)  # FR-CUS-06: required to buy and to claim
 
     quote = policy_client.post(
         "/api/v1/quotes",

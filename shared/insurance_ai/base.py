@@ -5,11 +5,12 @@ import json
 import logging
 import os
 import re
+import string
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel
 
@@ -21,6 +22,9 @@ MODEL_PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
+    # Azure OpenAI in Microsoft Foundry, Global Standard. Dated versions (gpt-4o-2024-11-20) are priced by family.
+    "gpt-4o": (2.50, 10.00),
+    "gpt-4o-mini": (0.15, 0.60),
 }
 
 
@@ -61,7 +65,36 @@ def load_prompt(component_dir: Path) -> Prompt:
             raise ValueError(f"prompt.md in {component_dir} has no '{name}' block")
         return match.group(1).strip()
 
-    return Prompt(version.group(1) if version else "unversioned", _block("system"), _block("user"))
+    prompt = Prompt(version.group(1) if version else "unversioned", _block("system"), _block("user"))
+    validate_prompt_template(prompt, component_dir)
+    return prompt
+
+
+class PromptTemplateInvalid(ValueError):
+    """skill.md AI-GUARD-01 step 1: a prompt.md that must not reach a model."""
+
+
+_PROMPT_VERSION = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*-v\d+\.\d+\.\d+$")
+
+
+def validate_prompt_template(prompt: Prompt, where: object = "prompt") -> None:
+    """AI-GUARD-01 step 1: versioned, both blocks present, untrusted-data rule stated, placeholders parse."""
+    problems = []
+    if not _PROMPT_VERSION.fullmatch(prompt.version):
+        problems.append(f"prompt_version {prompt.version!r} is not <name>-vMAJOR.MINOR.PATCH")
+    if not prompt.system.strip() or not prompt.user_template.strip():
+        problems.append("system and user blocks must not be empty")
+    if "untrusted" not in prompt.system.lower():
+        problems.append("the system block must state that the tagged input is untrusted data")
+    try:
+        fields = [f for _, f, _, _ in string.Formatter().parse(prompt.user_template) if f is not None]
+    except ValueError as exc:
+        problems.append(f"user template does not parse: {exc}")
+    else:
+        if any(not f.isidentifier() for f in fields):
+            problems.append("user template placeholders must be plain names")
+    if problems:
+        raise PromptTemplateInvalid(f"{where}: " + "; ".join(problems))
 
 
 def wrap_untrusted(label: str, text: str) -> str:
@@ -70,8 +103,16 @@ def wrap_untrusted(label: str, text: str) -> str:
     return f"<{label}>\n{cleaned}\n</{label}>"
 
 
+def _price(model: str) -> tuple[float, float]:
+    """Exact model id, else the longest family prefix (``gpt-4o-2024-11-20`` -> ``gpt-4o``, not ``gpt-4o-mini``)."""
+    if model in MODEL_PRICING_USD_PER_MTOK:
+        return MODEL_PRICING_USD_PER_MTOK[model]
+    families = [name for name in MODEL_PRICING_USD_PER_MTOK if model.startswith(f"{name}-")]
+    return MODEL_PRICING_USD_PER_MTOK[max(families, key=len)] if families else (0.0, 0.0)
+
+
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    price_in, price_out = MODEL_PRICING_USD_PER_MTOK.get(model, (0.0, 0.0))
+    price_in, price_out = _price(model)
     return round(input_tokens * price_in / 1e6 + output_tokens * price_out / 1e6, 6)
 
 
@@ -269,7 +310,16 @@ class AzureOpenAIJSONClient:
         self._client = client
 
     def complete_json(self, system: str, user: str, output_model: type[BaseModel]) -> LLMResult:
-        response = self._client.chat.completions.create(
+        try:
+            response = self._create(system, user, output_model)
+        except Exception as exc:
+            if getattr(exc, "code", None) == "content_filter":  # 400: the prompt itself was blocked (e.g. injection)
+                raise LLMRefusal("Azure content filter blocked the prompt") from exc
+            raise
+        return self._result(response)
+
+    def _create(self, system: str, user: str, output_model: type[BaseModel]) -> Any:
+        return self._client.chat.completions.create(
             model=self.model,
             max_tokens=self.max_tokens,
             temperature=0,
@@ -283,6 +333,8 @@ class AzureOpenAIJSONClient:
                 },
             },
         )
+
+    def _result(self, response: Any) -> LLMResult:
         choice = response.choices[0]
         if getattr(choice.message, "refusal", None):
             raise LLMRefusal("model declined the request")
@@ -299,8 +351,72 @@ class AzureOpenAIJSONClient:
         )
 
 
+class JSONLLMClient(Protocol):
+    """What the agents need from an LLM: one schema-constrained JSON completion."""
+
+    model: str
+
+    def complete_json(self, system: str, user: str, output_model: type[BaseModel]) -> LLMResult: ...
+
+
+LLM_PROVIDERS = ("anthropic", "foundry", "azure_openai")
+DEFAULT_LLM_TIMEOUT_SECONDS = 15.0
+
+
+def default_llm_client(
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    timeout_seconds: float | None = None,
+    max_retries: int = 1,
+    effort: str = "low",
+    azure_endpoint: str | None = None,
+) -> JSONLLMClient:
+    """skill.md AI-PROV-01: the LLM client every agent uses unless one is injected.
+
+    ``AI_PROVIDER`` picks the service (anthropic | foundry | azure_openai), ``AI_MODEL`` the model or deployment name,
+    ``AI_LLM_TIMEOUT_SECONDS`` the per-call timeout. Arguments override the environment.
+    """
+    provider = (provider or os.environ.get("AI_PROVIDER") or "anthropic").lower()
+    if provider not in LLM_PROVIDERS:
+        raise ValueError(f"unknown AI_PROVIDER {provider!r}; expected one of {', '.join(LLM_PROVIDERS)}")
+    model = model or os.environ.get("AI_MODEL") or None
+    if timeout_seconds is None:
+        timeout_seconds = float(os.environ.get("AI_LLM_TIMEOUT_SECONDS") or DEFAULT_LLM_TIMEOUT_SECONDS)
+    from insurance_ai.guardrails import GuardedLLMClient  # AI-GUARD-01 around every client (import cycle otherwise)
+
+    if provider == "azure_openai":
+        if not model:
+            raise ValueError("AI_PROVIDER=azure_openai needs AI_MODEL = the deployment name (e.g. gpt-4o)")
+        return GuardedLLMClient(
+            AzureOpenAIJSONClient(
+                model,
+                endpoint=azure_endpoint or os.environ.get("AZURE_OPENAI_ENDPOINT") or None,
+                timeout_seconds=timeout_seconds,
+                max_retries=max_retries,
+            )
+        )
+    inner = ClaudeJSONClient(
+        model=model,
+        effort=effort,
+        provider=provider,
+        timeout_seconds=timeout_seconds,
+        max_retries=max_retries,
+        foundry_resource=os.environ.get("ANTHROPIC_FOUNDRY_RESOURCE") or None,
+        foundry_base_url=os.environ.get("ANTHROPIC_FOUNDRY_BASE_URL") or None,
+    )
+    return GuardedLLMClient(inner)
+
+
+def llm_backend_name(llm: object, backend: str) -> str:
+    """The provider that answers (e.g. ``azure_openai``) on the LLM path, else the backend itself."""
+    return getattr(llm, "backend_name", backend) if backend == "claude" else backend
+
+
 def resolve_backend(backend: str | None) -> str:
     value = (backend or os.environ.get("AI_BACKEND", "rules")).lower()
+    if value == "llm":  # provider-neutral name; "claude" kept as the internal value (skill.md AI-PROV-01)
+        value = "claude"
     if value not in {"rules", "claude"}:
         raise ValueError(f"unknown AI backend {value!r}")
     return value

@@ -15,6 +15,7 @@ class SubmitClaimCommand:
     claim_amount: Decimal
     fir_number: str | None
     has_witness: bool = False
+    injury_involved: bool = False  # CLM-BR-29
 
 
 @dataclass(frozen=True, slots=True)

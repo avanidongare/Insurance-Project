@@ -2,6 +2,8 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.2 | 2026-12-03 | HTTP security guardrails: headers, body-size and media-type checks, rate limits (NOT-BR-15, SEC-15) |
+| 1.1 | 2026-12-03 | Access audit (NOT-BR-14, SEC-12) |
 | 1.0 | 2026-12-02 | Initial specification (FR-NOT-01, FR-NOT-02) |
 
 Platform rules referenced: SEC-04, SEC-06, NFR-06, NFR-08, AR-07, AR-13, AR-14. Business KPI: customer notification
@@ -32,7 +34,9 @@ latency < 60 s after a state change (`context/business-context.md`).
 | NOT-BR-10 | **Claim references:** `claim.submitted` and `claim.status_changed` upsert the claim reference. A `fraud.review_completed` for an unknown claim raises so the broker retries it (then DLQ); it is not silently dropped. | NFR-06, AR-07 |
 | NOT-BR-11 | **Inbox access:** only `CUSTOMER` tokens may use the inbox API; ADJUSTER/ADMIN/SYSTEM get `403`. A customer sees only their own notifications that include the `IN_APP` channel, newest first; another customer's notification is `404` (IDOR). | FR-NOT-02, SEC-04, AR-13 |
 | NOT-BR-12 | **Mark read** sets `read_at` once; marking an already-read notification is idempotent (`200`, `read_at` unchanged). | FR-NOT-02 |
+| NOT-BR-14 | **Access audit** per SEC-12 (`access_audit_log`, `GET /api/v1/access-log` for ADMIN). | SEC-12 |
 | NOT-BR-13 | **Logging:** notification and delivery logs include ids, event type, template, channel and status only — never the email address, phone number or message body. The local email/SMS adapters log the same fields (they do not send real messages). | SEC-06, NFR-05 |
+| NOT-BR-15 | **HTTP security guardrails** per SEC-15. Routes: no `auth` or `ai` routes (default limit only). Over a limit → `429 rate_limited` with `Retry-After`; oversized body → `413 payload_too_large`; wrong media type → `415 unsupported_media_type`. | SEC-15 |
 
 ## Templates
 

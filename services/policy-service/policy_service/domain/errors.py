@@ -57,6 +57,24 @@ class CustomerDeactivated(Forbidden):
         super().__init__("The customer account is deactivated.")
 
 
+class KycRequired(Forbidden):
+    """POL-BR-27."""
+
+    error_type = "kyc_required"
+
+    def __init__(self) -> None:
+        super().__init__("Complete your KYC before buying or renewing a policy.")
+
+
+class CustomerServiceUnavailable(ServiceUnavailable):
+    """POL-BR-27: the KYC check fails closed."""
+
+    error_type = "customer_service_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Customer verification is temporarily unavailable. Please try again shortly.")
+
+
 class PolicyCancelledCannotRenew(Conflict):
     """BR-03."""
 
@@ -101,3 +119,12 @@ class WordingUnavailable(ServiceUnavailable):
 
     def __init__(self, detail: str = "Policy wording is not available right now.") -> None:
         super().__init__(detail)
+
+
+class AssistantDisabled(ServiceUnavailable):
+    """POL-BR-35: ASSISTANT_ENABLED=false."""
+
+    error_type = "assistant_disabled"
+
+    def __init__(self) -> None:
+        super().__init__("The policy assistant is not available right now.")

@@ -6,9 +6,11 @@ from pathlib import Path
 
 from insurance_ai.base import (
     AgentResponse,
-    ClaudeJSONClient,
+    JSONLLMClient,
     ResponseMetadata,
     cost_usd,
+    default_llm_client,
+    llm_backend_name,
     load_prompt,
     resolve_backend,
     timed,
@@ -41,6 +43,16 @@ TYPE_KEYWORDS: dict[DocumentType, list[tuple[str, int]]] = {
     ],
     DocumentType.REPAIR_ESTIMATE: [("estimate", 3), ("labour", 2), ("workshop", 1), ("garage", 1)],
     DocumentType.INVOICE: [("invoice", 3), ("gstin", 2), ("tax invoice", 2)],
+    # DOC-BR-17
+    DocumentType.ACCIDENT_REPORT: [
+        ("accident report", 5),
+        ("spot survey", 3),
+        ("panchnama", 3),
+        ("date of accident", 3),
+    ],
+    DocumentType.MEDICAL_REPORT: [("medical report", 5), ("medico-legal", 4), ("mlc no", 3), ("examining doctor", 2)],
+    DocumentType.HOSPITAL_BILL: [("hospital bill", 5), ("final bill", 3), ("ipd bill", 3), ("bill no", 2)],
+    DocumentType.DISCHARGE_SUMMARY: [("discharge summary", 6), ("date of discharge", 3), ("date of admission", 2)],
 }
 _DATE = r"(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})"
 FIELD_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -55,6 +67,14 @@ FIELD_PATTERNS: dict[str, re.Pattern[str]] = {
     "chassis_number": re.compile(r"Chassis\s*No\.?\s*[:\-]?\s*([A-Z0-9]{11,17})\b", re.I),
     "invoice_number": re.compile(r"Invoice\s*No\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{1,29})", re.I),
     "total_amount": re.compile(r"Total\s*[:\-]?\s*(?:Rs\.?|INR|₹)?\s*(\d[\d,]*(?:\.\d{1,2})?)", re.I),
+    # DOC-BR-17
+    "report_number": re.compile(r"Report\s*No\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{2,29})", re.I),
+    "accident_date": re.compile(rf"Date\s+of\s+Accident\s*[:\-]\s*{_DATE}", re.I),
+    "hospital_name": re.compile(r"Hospital(?:\s+Name)?\s*[:\-]\s*([A-Za-z][A-Za-z .&'\-]{1,80}?)\s*$", re.I | re.M),
+    "report_date": re.compile(rf"Report\s+Date\s*[:\-]\s*{_DATE}", re.I),
+    "bill_number": re.compile(r"Bill\s*No\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{1,29})", re.I),
+    "admission_date": re.compile(rf"Date\s+of\s+Admission\s*[:\-]\s*{_DATE}", re.I),
+    "discharge_date": re.compile(rf"Date\s+of\s+Discharge\s*[:\-]\s*{_DATE}", re.I),
 }
 
 
@@ -92,16 +112,39 @@ def ungrounded_fields(text: str, fields: dict[str, str]) -> list[str]:
     return [k for k, v in fields.items() if k not in EXTRACTABLE_FIELDS or not v or v.lower() not in haystack]
 
 
+def _new_type_date_checks(data: DocumentValidationInput, fields: dict[str, str]) -> list[DocumentIssue]:
+    """DOC-BR-17: accident report on the incident date; medical evidence not before it; discharge after admission."""
+    incident = data.incident_date
+    issues: list[DocumentIssue] = []
+
+    def inconsistent(field: str, message: str) -> None:
+        issues.append(DocumentIssue(code=IssueCode.DATE_INCONSISTENT, field=field, message=message))
+
+    accident = parse_date(fields.get("accident_date", ""))
+    if incident and accident and accident != incident:
+        inconsistent("accident_date", "Accident report date does not match the incident date.")
+    report = parse_date(fields.get("report_date", ""))
+    if incident and report and report < incident:
+        inconsistent("report_date", "Medical report is dated before the incident.")
+    admitted = parse_date(fields.get("admission_date", ""))
+    if incident and admitted and admitted < incident:
+        inconsistent("admission_date", "Hospital admission is before the incident.")
+    discharged = parse_date(fields.get("discharge_date", ""))
+    if admitted and discharged and discharged < admitted:
+        inconsistent("discharge_date", "Discharge is before admission.")
+    return issues
+
+
 class DocumentValidationAgent:
-    def __init__(self, backend: str | None = None, llm: ClaudeJSONClient | None = None) -> None:
+    def __init__(self, backend: str | None = None, llm: JSONLLMClient | None = None) -> None:
         self.backend = resolve_backend(backend)
         self.prompt = load_prompt(_DIR)
         self._llm = llm
         if self.backend == "claude" and self._llm is None:
-            self._llm = ClaudeJSONClient()
+            self._llm = default_llm_client()  # AI_PROVIDER / AI_MODEL (skill.md AI-PROV-01)
 
     def validate(self, data: DocumentValidationInput) -> AgentResponse[DocumentValidation]:
-        meta = ResponseMetadata(COMPONENT, self.backend, self.prompt.version)
+        meta = ResponseMetadata(COMPONENT, llm_backend_name(self._llm, self.backend), self.prompt.version)
         output, meta.latency_ms = timed(lambda: self._validate(data, meta))
         return AgentResponse(output, meta)
 
@@ -179,6 +222,7 @@ class DocumentValidationAgent:
                     message="Driving licence had expired on the incident date.",
                 )
             )
+        issues.extend(_new_type_date_checks(data, fields))
         reg = fields.get("registration_number")
         if (
             reg
@@ -205,7 +249,7 @@ class DocumentValidationAgent:
         meta.model, meta.input_tokens, meta.output_tokens = result.model, result.input_tokens, result.output_tokens
         meta.cost_usd = cost_usd(result.model, result.input_tokens, result.output_tokens)
         extraction = DocumentExtraction.model_validate(result.data)
-        fields = dict(extraction.extracted_fields)
+        fields = extraction.fields()
         for name in ungrounded_fields(data.content_text, fields):
             meta.guard_violations.append(f"ungrounded_field:{name}")
             fields.pop(name, None)

@@ -18,6 +18,7 @@ from customer_service.domain.errors import (
     InvalidCredentials,
     UnderageCustomer,
 )
+from customer_service.domain.kyc import KycRecord
 from insurance_shared.messaging.envelope import EventEnvelope
 from insurance_shared.security import PasswordHasher, TokenService, TokenSettings
 from insurance_shared.security.principal import Principal, Role
@@ -31,6 +32,26 @@ class FakeStore:
         self.accounts: dict[str, Account] = {}
         self.profiles: dict[str, CustomerProfile] = {}
         self.outbox: list[EventEnvelope] = []
+        self.kyc: dict[str, KycRecord] = {}
+
+
+class FakeKyc:
+    def __init__(self, store: FakeStore) -> None:
+        self.s = store
+
+    def get(self, customer_id: str) -> KycRecord | None:
+        return self.s.kyc.get(customer_id)
+
+    def save(self, record: KycRecord) -> None:
+        self.s.kyc[record.customer_id] = record
+
+    def verified_identity_exists(self, *, pan_digest: str, aadhaar_digest: str, exclude_customer_id: str) -> bool:
+        return any(
+            r.is_verified
+            and r.customer_id != exclude_customer_id
+            and (r.pan_digest == pan_digest or r.aadhaar_digest == aadhaar_digest)
+            for r in self.s.kyc.values()
+        )
 
 
 class FakeAccounts:
@@ -72,6 +93,7 @@ class FakeUow:
         self.store = store
         self.accounts = FakeAccounts(store)
         self.customers = FakeCustomers(store)
+        self.kyc = FakeKyc(store)
         self._events: list[EventEnvelope] = []
 
     def __enter__(self) -> Self:

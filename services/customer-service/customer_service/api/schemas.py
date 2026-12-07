@@ -7,12 +7,14 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, Str
 
 from customer_service.application.dto import CustomerView
 from customer_service.domain.entities import Account, Address
+from customer_service.domain.kyc import KycRecord
 from customer_service.domain.rules import (
     normalize_full_name,
     normalize_phone,
     validate_password_policy,
     validate_pincode,
 )
+from insurance_shared.clock import business_date
 
 FullName = Annotated[str, Field(max_length=200), AfterValidator(normalize_full_name)]
 Phone = Annotated[str, Field(max_length=20), AfterValidator(normalize_phone)]
@@ -116,6 +118,7 @@ class CustomerResponse(BaseModel):
     date_of_birth: date
     address: AddressOut
     status: Literal["ACTIVE", "DEACTIVATED"]
+    kyc_status: Literal["NOT_STARTED", "VERIFIED", "FAILED"]
     created_at: datetime
     updated_at: datetime
 
@@ -136,6 +139,7 @@ class CustomerResponse(BaseModel):
                 pincode=p.address.pincode,
             ),
             status=str(a.status),  # type: ignore[arg-type]
+            kyc_status=str(view.kyc_status),  # type: ignore[arg-type]
             created_at=p.created_at,
             updated_at=max(p.updated_at, a.updated_at),
         )
@@ -146,6 +150,53 @@ class CustomerPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class InternalCustomerResponse(BaseModel):
+    """CUS-BR-20: the minimum claim-service needs — no name, contact, address or date of birth."""
+
+    customer_id: str
+    status: Literal["ACTIVE", "DEACTIVATED"]
+    customer_since: date
+    kyc_status: Literal["NOT_STARTED", "VERIFIED", "FAILED"]  # CUS-BR-25: for POL-BR-27 / CLM-BR-37
+
+    @classmethod
+    def from_view(cls, view: CustomerView) -> "InternalCustomerResponse":
+        return cls(
+            customer_id=view.profile.id,
+            status=view.account.status.value,  # type: ignore[arg-type]
+            customer_since=business_date(view.profile.created_at),
+            kyc_status=str(view.kyc_status),  # type: ignore[arg-type]
+        )
+
+
+class KycRequest(_Request):
+    """CUS-BR-21. Formats are checked by the KYC rules (field-level ``kyc_verification_failed``), not here."""
+
+    pan: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)]
+    aadhaar_number: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)]
+    name_on_id: FullName
+    date_of_birth: date
+
+
+class KycResponse(BaseModel):
+    """CUS-BR-25: masked numbers only (SEC-14)."""
+
+    kyc_status: Literal["NOT_STARTED", "VERIFIED", "FAILED"]
+    verified_at: datetime | None
+    pan_masked: str | None
+    aadhaar_masked: str | None
+    failure_reasons: list[str]
+
+    @classmethod
+    def from_record(cls, r: KycRecord) -> "KycResponse":
+        return cls(
+            kyc_status=str(r.status),  # type: ignore[arg-type]
+            verified_at=r.verified_at,
+            pan_masked=r.pan_masked,
+            aadhaar_masked=r.aadhaar_masked,
+            failure_reasons=list(r.failure_reasons),
+        )
 
 
 class ProblemDetail(BaseModel):

@@ -26,6 +26,25 @@ def _timed(fn) -> float:  # type: ignore[no-untyped-def]
     return elapsed
 
 
+@pytest.fixture
+def customer_client(tmp_path):  # type: ignore[no-untyped-def]
+    """Measures latency, so the SEC-15 rate limits (which would answer 429 to 60 logins a minute) are off."""
+    from fastapi.testclient import TestClient
+
+    from customer_service.config import CustomerSettings
+    from customer_service.main import create_app
+
+    settings = CustomerSettings(
+        env="test",
+        database_url=f"sqlite:///{(tmp_path / 'customer.db').as_posix()}",
+        password_hash_iterations=1_000,
+        log_level="WARNING",
+        rate_limit_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
 def test_get_profile_and_login_p95_under_budget(customer_client) -> None:
     customer_client.post(
         "/api/v1/customers",

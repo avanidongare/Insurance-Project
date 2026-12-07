@@ -36,3 +36,18 @@ Legend: **U** unit, **I** integration (`services/claim-service/tests/integration
 | 29 | Per-component backend wiring (coverage → Claude, classification → rules; fallback to `AI_BACKEND`) | U | AC-CLM-28 | `tests/unit/test_coverage_backend.py` |
 | 30 | Foundry provider: client construction (key vs Entra), request shape without server-side fallbacks, optional fallback deployment | U | AC-CLM-29 | `tests/unit/test_coverage_backend.py` |
 | 31 | Azure OpenAI provider: client construction (key vs Entra), request shape, refusal/length handling, recorded backend | U | AC-CLM-30 | `tests/unit/test_coverage_backend.py` |
+| 32 | `injury_involved` accepted, stored and published | I | AC-CLM-31 | `test_api_decision.py::test_injury_flag_round_trip` |
+| 33 | Document facts projection (all types, replace, idempotent) | I | AC-CLM-32 | `test_api_decision.py::test_document_facts_projection` |
+| 34 | Rules backend outcomes for every CLM-BR-32 condition | U / AI eval | AC-CLM-33..35 | `shared/insurance_ai` agent tests, `tests/ai-evals/test_ai_eval_gates.py` (claim_decision) |
+| 35 | Recommendation API: ACCEPT / REJECT / REFER, 403 / 404 / 409 / 503, customer-service down | I | AC-CLM-33..36 | `test_api_decision.py` |
+| 36 | Adjuster confirm/override audit | I | AC-CLM-37 | `test_api_decision.py::test_adjuster_agreement_is_recorded` |
+| 37 | LLM guard (accept with open condition, reject without grounds, unsupported reason, no personal data in prompt) | U | AC-CLM-38 | `tests/ai-evals/test_llm_guardrails.py` |
+| 38 | Customer gateway: 200 / 404 / 5xx / connection error → None | U | AC-CLM-35 | `test_customer_gateway.py` |
+| 39 | End-to-end injury claim with medical + accident report | X | AC-CLM-39 | `tests/integration/test_decision_end_to_end.py` |
+| 40 | LLM failure → rules fallback (decision via API, classifier) | I, U | AC-CLM-40 | `test_api_decision.py`, `tests/unit/test_llm_fallback.py` |
+| 41 | Provider wiring: Azure OpenAI client for all claim agents; missing deployment fails start-up | U | AC-CLM-41 | `tests/unit/test_llm_fallback.py`, `tests/unit/test_ai_provider.py` (root) |
+| 42 | Decision guard: REFER on misread facts | U | AC-CLM-42 | `tests/ai-evals/test_llm_guardrails.py` |
+| 43 | KYC gate on submission (not verified → 403, customer-service down → 503) | I | AC-CLM-43 | `test_api_kyc_and_cover.py` |
+| 44 | Remaining cover: approved + pending reduce it, rejected does not; field-level 422; boundary | I | AC-CLM-44 | `test_api_kyc_and_cover.py` |
+| 45 | Available-cover endpoint ownership | I | AC-CLM-45 | `test_api_kyc_and_cover.py` |
+| 46 | ai_input audit rows only for LLM calls; ADMIN-only access log | I | AC-CLM-46 | `test_api_access_audit.py` |

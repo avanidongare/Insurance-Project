@@ -2,6 +2,7 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.1 | 2026-12-03 | §5 access log (FRD-BR-14) |
 | 1.0 | 2026-12-01 | Initial |
 
 Base URL (local): `http://localhost:8005`. Conventions and RFC 7807 errors: `skill.md` §5. **All endpoints except
@@ -49,6 +50,17 @@ Request `{ "outcome": "CLEARED" | "CONFIRMED_FRAUD", "notes": string 5–1000 }`
 
 Side effect: `fraud.review_completed {claim_id, outcome, reviewer_id, assessment_version}`.
 
+## 5. Access log — `GET /api/v1/access-log` (ADMIN)
+SEC-12 audit trail of this service, newest first. Query: `actor_id`, `resource_id`, `action`
+(`read`|`create`|`update`|`delete`|`ai_input`), `since` (datetime), `limit` (1–200, default 50), `offset`.
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{items: [{id, occurred_at, actor_id, actor_role, action, method, route, resource_type, resource_id, status_code, outcome, detail, correlation_id}], total, limit, offset}` |
+| 401 | `not_authenticated` / `invalid_token` |
+| 403 | `forbidden` (non-ADMIN) |
+| 422 | `validation_error` |
+
 ## 4. Probes 🔓
 `GET /health` → `200 {"status": "ok", "service": "fraud-service"}` · `GET /ready` → 200 / 503.
 
@@ -63,3 +75,7 @@ Side effect: `fraud.review_completed {claim_id, outcome, reviewer_id, assessment
 |---|---|
 | `fraud.assessed` | `claim_id, assessment_version, risk_score, risk_level, flags[], requires_manual_review` |
 | `fraud.review_completed` | `claim_id, outcome, reviewer_id, assessment_version` |
+
+## Security guardrails (SEC-15)
+
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: no `auth` or `ai` routes (default limit only). Responses carry the SEC-15 security headers.

@@ -54,7 +54,40 @@ def validate_submission(
     if not policy.start_date <= incident_date <= policy.end_date:
         raise errors.incident_outside_policy_period()  # BR-06
     if amount > policy.sum_insured:
-        raise errors.claim_exceeds_sum_insured()  # BR-05
+        raise errors.claim_exceeds_sum_insured(policy.sum_insured)  # BR-05
     if fir_required(amount) and not fir_number:
         raise errors.fir_required()  # BR-02
     return policy
+
+
+@dataclass(frozen=True, slots=True)
+class CoverSummary:
+    """CLM-BR-38: what is left of a policy's sum insured in its current term."""
+
+    policy_id: str
+    sum_insured: Decimal
+    approved_amount: Decimal
+    pending_amount: Decimal
+    term_start: date
+    term_end: date
+
+    @property
+    def available_cover(self) -> Decimal:
+        return max(Decimal("0.00"), self.sum_insured - self.approved_amount - self.pending_amount)
+
+
+def cover_summary(policy: PolicySnapshot, approved: Decimal, pending: Decimal) -> CoverSummary:
+    return CoverSummary(
+        policy_id=policy.policy_id,
+        sum_insured=policy.sum_insured,
+        approved_amount=approved,
+        pending_amount=pending,
+        term_start=policy.start_date,
+        term_end=policy.end_date,
+    )
+
+
+def check_available_cover(amount: Decimal, summary: CoverSummary) -> None:
+    """CLM-BR-38: deterministic, never an AI judgement."""
+    if amount > summary.available_cover:
+        raise errors.claim_exceeds_available_cover(summary.available_cover)

@@ -43,6 +43,7 @@ def test_no_missing_or_undocumented_endpoints(openapi) -> None:
         ("get", "/api/v1/policies/{policy_id}/history", {"200", "404"}),
         ("post", "/api/v1/policies/{policy_id}/renew", {"200", "403", "404", "409", "422"}),
         ("post", "/api/v1/policies/{policy_id}/cancel", {"200", "404", "409", "422"}),
+        ("post", "/api/v1/assistant/chat", {"200", "403", "404", "422", "503"}),
         ("get", "/internal/policies/{policy_id}", {"200", "403", "404"}),
         ("post", "/internal/jobs/expire-policies", {"200", "403"}),
     ],

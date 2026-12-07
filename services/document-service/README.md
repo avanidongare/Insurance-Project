@@ -47,6 +47,7 @@ PYTHONPATH=services/document-service DOCUMENT_ROOT=./data/documents \
 | `MAX_DOCUMENTS_PER_CLAIM` | 20 | DOC-BR-07 |
 | `AI_BACKEND` | `rules` | DOC-BR-09 |
 | `MESSAGING_BACKEND` / `RABBITMQ_URL` | `memory` | `rabbitmq` starts consumer + outbox relay |
+| `RATE_LIMIT_PER_MINUTE` / `AUTH_RATE_LIMIT_PER_MINUTE` / `AI_RATE_LIMIT_PER_MINUTE` / `MAX_REQUEST_BYTES` / `RATE_LIMIT_ENABLED` | 300 / 20 / 20 / 1 MiB / true | HTTP security guardrails (SEC-15) |
 
 ## Tests
 

@@ -4,6 +4,9 @@
     locust -f tests/performance/locustfile.py --host http://localhost:8001 -u 50 -r 10 -t 2m --headless
 
 Target (NFR-01): p95 < 300 ms at 50 RPS.
+
+Start the service with RATE_LIMIT_ENABLED=false: every simulated user logs in from the same IP, which the SEC-15
+login limit (AUTH_RATE_LIMIT_PER_MINUTE) would otherwise answer with 429.
 """
 
 import uuid

@@ -95,6 +95,7 @@ class SqlClaimProjectionRepository:
             row.vehicle_registration,
             row.status,
             row.updated_at,
+            injury_involved=bool(row.injury_involved),
         )
 
     def upsert(self, claim: ClaimProjection) -> None:
@@ -107,6 +108,7 @@ class SqlClaimProjectionRepository:
                 vehicle_registration=claim.vehicle_registration,
                 status=claim.status,
                 updated_at=claim.updated_at,
+                injury_involved=claim.injury_involved,
             )
         )
 

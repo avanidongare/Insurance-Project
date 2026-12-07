@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from insurance_shared.messaging import InMemoryEventBus
 from insurance_shared.security import Role, TokenService, TokenSettings
 from policy_service.config import PolicySettings
+from policy_service.domain.errors import CustomerServiceUnavailable
 from policy_service.domain.rules import business_date
 from policy_service.main import create_app
 
@@ -49,9 +50,29 @@ def settings(tmp_path: Path) -> PolicySettings:
     )
 
 
+class FakeKycGateway:
+    """POL-BR-27 stand-in for customer-service: every customer is VERIFIED unless told otherwise."""
+
+    def __init__(self) -> None:
+        self.statuses: dict[str, str | None] = {}
+        self.unavailable = False
+        self.calls: list[str] = []
+
+    def kyc_status(self, customer_id: str) -> str | None:
+        self.calls.append(customer_id)
+        if self.unavailable:
+            raise CustomerServiceUnavailable()
+        return self.statuses.get(customer_id, "VERIFIED")
+
+
 @pytest.fixture
-def client(settings: PolicySettings, clock: FrozenClock) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, clock=clock)) as test_client:
+def kyc() -> FakeKycGateway:
+    return FakeKycGateway()
+
+
+@pytest.fixture
+def client(settings: PolicySettings, clock: FrozenClock, kyc: FakeKycGateway) -> Iterator[TestClient]:
+    with TestClient(create_app(settings, clock=clock, customer_gateway=kyc)) as test_client:
         yield test_client
 
 

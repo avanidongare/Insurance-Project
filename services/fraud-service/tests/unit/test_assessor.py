@@ -64,3 +64,13 @@ def test_duplicate_document_adds_flag_and_thresholds_come_from_config() -> None:
     assert {f.code for f in clean.flags} == {"DUPLICATE_DOCUMENT"} and clean.risk_score == 30
     strict = AgentFraudAssessor("rules", THRESHOLD, 30).assess(_facts(category=None), duplicate_document=True)
     assert strict.requires_manual_review is True  # score 30 >= configured 30 (BR-04)
+
+
+def test_fraud_ai_backend_overrides_ai_backend() -> None:
+    """AC-FRD-15 (FRD-BR-04): FRAUD_AI_BACKEND=rules keeps scoring off the LLM while AI_BACKEND=llm."""
+    from fraud_service.config import FraudSettings
+    from fraud_service.main import _llm
+
+    settings = FraudSettings(ai_backend="llm", fraud_ai_backend="rules", ai_provider="azure_openai", ai_model="gpt-4o")
+    assert settings.effective_backend == "rules"
+    assert _llm(settings) is None

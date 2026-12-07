@@ -67,11 +67,18 @@ def build_apps(data: Path, jwt_secret: str, log_level: str) -> dict:
                 **common,
             )
         ),
-        "policy": policy_app(PolicySettings.from_env(database_url=db("policy"), **common)),
+        "policy": policy_app(
+            PolicySettings.from_env(
+                database_url=db("policy"),
+                customer_service_url=f"http://127.0.0.1:{PORTS['customer']}",  # POL-BR-27 KYC check
+                **common,
+            )
+        ),
         "claim": claim_app(
             ClaimSettings.from_env(
                 database_url=db("claim"),
                 policy_service_url=f"http://127.0.0.1:{PORTS['policy']}",
+                customer_service_url=f"http://127.0.0.1:{PORTS['customer']}",
                 **common,
             )
         ),
@@ -126,7 +133,9 @@ def _wire_events(apps: dict) -> None:
 
 async def serve(apps: dict, host: str) -> None:
     servers = [
-        uvicorn.Server(uvicorn.Config(app, host=host, port=PORTS[name], log_level="warning", access_log=False))
+        uvicorn.Server(
+            uvicorn.Config(app, host=host, port=PORTS[name], log_level="warning", access_log=False, server_header=False)
+        )
         for name, app in apps.items()
     ]
     await asyncio.gather(*(server.serve() for server in servers))

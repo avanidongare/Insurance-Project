@@ -13,11 +13,16 @@ from fraud_service.application.ports import Clock, FraudAssessor
 from fraud_service.application.services import FraudApplicationService
 from fraud_service.config import FraudSettings
 from fraud_service.infrastructure.assessor import AgentFraudAssessor
-from fraud_service.infrastructure.orm import Base, OutboxEventRow
+from fraud_service.infrastructure.orm import AccessAuditRow, Base, OutboxEventRow
 from fraud_service.infrastructure.repositories import SqlUnitOfWork
+from insurance_ai.base import JSONLLMClient, default_llm_client
+from insurance_ai.fraud_detection import FraudDetectionAgent
+from insurance_shared.audit import AccessAuditor
 from insurance_shared.clock import utcnow
 from insurance_shared.db import create_db_engine, create_session_factory
+from insurance_shared.fastapi_audit import AccessAuditMiddleware, access_log_router
 from insurance_shared.fastapi_errors import install_exception_handlers
+from insurance_shared.http_guard import GuardPolicy, RouteRule, SecurityGuardMiddleware
 from insurance_shared.logging import configure_logging
 from insurance_shared.messaging import OutboxRelay, build_publisher
 from insurance_shared.messaging.consumer import RabbitMQConsumer
@@ -25,6 +30,8 @@ from insurance_shared.middleware import CorrelationIdMiddleware
 from insurance_shared.security import TokenService, TokenSettings
 
 logger = logging.getLogger(__name__)
+
+SECURITY_ROUTES: tuple[RouteRule, ...] = ()  # SEC-15: default rate limit only
 
 
 async def _relay_loop(relay: OutboxRelay, interval: float) -> None:
@@ -34,6 +41,15 @@ async def _relay_loop(relay: OutboxRelay, interval: float) -> None:
             await asyncio.to_thread(relay.flush)
         except Exception:  # keep the loop alive no matter what
             logger.exception("outbox relay iteration failed")
+
+
+def _llm(settings: FraudSettings) -> JSONLLMClient | None:
+    """skill.md AI-PROV-01 / FRD-BR-04: the scorer's LLM client; None on the rules backend."""
+    if settings.effective_backend not in {"llm", "claude"}:
+        return None
+    return default_llm_client(
+        provider=settings.ai_provider, model=settings.ai_model, azure_endpoint=settings.azure_openai_endpoint
+    )
 
 
 def create_app(
@@ -49,9 +65,18 @@ def create_app(
     token_service = TokenService(
         TokenSettings(settings.jwt_secret, settings.jwt_issuer, settings.jwt_audience, settings.jwt_expires_minutes)
     )
-    assessor = assessor or AgentFraudAssessor(
-        settings.ai_backend, settings.fraud_review_amount_threshold, settings.fraud_risk_score_threshold
-    )
+    auditor = AccessAuditor(session_factory, AccessAuditRow, clock)  # SEC-12, FRD-BR-14
+    if assessor is None:
+        llm = _llm(settings)
+        assessor = AgentFraudAssessor(
+            settings.effective_backend,
+            settings.fraud_review_amount_threshold,
+            settings.fraud_risk_score_threshold,
+            agent_factory=lambda backend, thresholds: FraudDetectionAgent(
+                backend=backend, thresholds=thresholds, llm=llm if backend != "rules" else None
+            ),
+            recorder=auditor,
+        )
     service = FraudApplicationService(
         uow_factory=lambda: SqlUnitOfWork(session_factory, after_commit=relay.flush), assessor=assessor, clock=clock
     )
@@ -75,7 +100,7 @@ def create_app(
             task = asyncio.create_task(_relay_loop(relay, settings.outbox_relay_interval_seconds))
         if consumer:
             consumer.start()
-        logger.info("service started", extra={"version": __version__, "ai_backend": settings.ai_backend})
+        logger.info("service started", extra={"version": __version__, "ai_backend": settings.effective_backend})
         try:
             yield
         finally:
@@ -102,9 +127,13 @@ def create_app(
     app.state.token_service = token_service
     app.state.fraud_service = service
 
+    app.state.access_auditor = auditor
+
+    app.add_middleware(SecurityGuardMiddleware, policy=GuardPolicy.from_settings(settings, SECURITY_ROUTES))
+    app.add_middleware(AccessAuditMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     install_exception_handlers(app)
-    for router in (routes.fraud, routes.health):
+    for router in (routes.fraud, routes.health, access_log_router()):
         app.include_router(router)
     return app
 

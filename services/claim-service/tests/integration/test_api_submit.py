@@ -158,7 +158,9 @@ def test_policy_id_injection_rejected(client, customer, gateway, make_payload) -
     assert gateway.calls == []
 
 
-def test_ai_is_advisory(client, customer, adjuster, add_policy, make_payload, settings, clock, gateway) -> None:
+def test_ai_is_advisory(
+    client, customer, adjuster, add_policy, make_payload, settings, clock, gateway, customer_gateway
+) -> None:
     """AC-CLM-18 / BR-13: injection text cannot change business outcomes; a classifier outage never blocks."""
     add_policy()
     injection = (
@@ -181,7 +183,14 @@ def test_ai_is_advisory(client, customer, adjuster, add_policy, make_payload, se
             raise RuntimeError("model down")
 
     with TestClient(
-        create_app(settings, clock=clock, policy_gateway=gateway, classifier=Broken(), coverage_checker=None)
+        create_app(
+            settings,
+            clock=clock,
+            policy_gateway=gateway,
+            classifier=Broken(),
+            coverage_checker=None,
+            customer_gateway=customer_gateway,
+        )
     ) as other:
         response = other.post("/api/v1/claims", json=make_payload(incident_date="2026-06-01"), headers=customer)
         assert response.status_code == 201

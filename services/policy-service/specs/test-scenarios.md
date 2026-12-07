@@ -38,3 +38,14 @@ Legend: **U** unit (`services/policy-service/tests/unit`), **I** integration (`s
 | 31 | Blob wording source: prefix/extension filtering, parse parity with local files, auth mode selection | U | AC-POL-24 | `test_wording_source.py` |
 | 32 | Refresh keeps last good set; picks up a new version | U | AC-POL-25 | `test_wording_source.py` |
 | 33 | Unreachable blob store at start-up → service up, search 503 | I | AC-POL-26 | `test_api_wordings.py::test_blob_source_unavailable` |
+| 34 | Purchase / renew blocked without verified KYC; quote allowed | I | AC-POL-27 | `test_api_kyc_gate.py` |
+| 35 | customer-service down → 503 on purchase | I | AC-POL-28 | `test_api_kyc_gate.py` |
+| 36 | Access audit rows and ADMIN-only access log | I | AC-POL-29 | `test_api_kyc_gate.py::test_access_log` |
+| 37 | Retrieval query builder (question + previous user turn) and reply assembly | U | AC-POL-33 | `test_assistant.py::test_retrieval_query_*` |
+| 38 | Assistant use case: scope resolution, role check, citations only from passages, no-hit short-circuit | U | AC-POL-31, 32, 34 | `test_assistant.py` |
+| 39 | Chat endpoint: rules answers, THIRD_PARTY own damage, no-match, follow-up, authorisation, validation | I | AC-POL-31…34 | `test_api_assistant.py` |
+| 40 | LLM backend: uncited clause dropped; no citation / decision promise / failure / injection → rules answer | I | AC-POL-35 | `test_api_assistant.py::test_llm_*` |
+| 41 | Question not logged; `ai_input` audit row on LLM call | I | AC-POL-36 | `test_api_assistant.py::test_question_not_logged_and_llm_audited` |
+| 42 | `ai` rate-limit bucket; disabled assistant → 503 | I | AC-POL-37 | `test_api_assistant.py::test_rate_limit_and_disabled` |
+| 43 | Agent rules/LLM backends + grounding guard | U | AC-POL-35 | `tests/unit/test_policy_assistant_agent.py` |
+| 44 | Answer quality: answered accuracy, citation precision, retrieval recall, zero hallucination | AI eval | AC-POL-31…33 | `tests/ai-evals` (policy_assistant runner) |

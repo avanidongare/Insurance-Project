@@ -38,3 +38,11 @@ Legend: **U** = unit (`services/customer-service/tests/unit`), **I** = integrati
 | 31 | OpenAPI paths/methods/status codes match api-spec | C | AR-09 | `tests/api-contract/test_customer_contract.py` |
 | 32 | Error responses are problem+json with correlation_id | C | AR-10 | same |
 | 33 | p95 of GET /me and POST /auth/token under budget (in-process) | P | NFR-01 | `tests/performance/test_customer_latency.py` |
+| 34 | Internal lookup: SYSTEM only, minimal fields, 404 | I | AC-CUS-23 | `test_api_internal.py` |
+| 35 | PAN rules (format, 4th char P, surname initial), Aadhaar Verhoeff matrix, name/DOB match | U | AC-CUS-25 | `test_kyc.py` |
+| 36 | KYC verified end to end, masked fields, event, no raw PAN/Aadhaar in DB | I | AC-CUS-24 | `test_api_kyc.py::test_kyc_verified` |
+| 37 | Field-level 422 errors per failing check | I | AC-CUS-25 | `test_api_kyc.py::test_kyc_failures_are_field_errors` |
+| 38 | Already verified, name locked, identity in use | I | AC-CUS-26, 27 | `test_api_kyc.py` |
+| 39 | Attempt limit 5 / 24 h | I | AC-CUS-28 | `test_api_kyc.py::test_kyc_attempt_limit` |
+| 40 | Internal lookup has kyc_status | I | AC-CUS-29 | `test_api_internal.py` |
+| 41 | Access audit row per request; ADMIN-only access log | I | AC-CUS-30 | `test_api_access_log.py` |

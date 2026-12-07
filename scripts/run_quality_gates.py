@@ -42,6 +42,7 @@ def stages(include_docker: bool) -> list[tuple[str, list[list[str]]]]:
         security.append(["bandit", "-q", "-r", "shared", "services", "-x", "*/tests/*", "-ll"])
     if shutil.which("pip-audit"):
         security += [["pip-audit", "-r", str(svc.relative_to(ROOT) / "requirements.txt")] for svc in SERVICES]
+        security.append(["pip-audit", "-r", str(Path("web") / "requirements.txt")])  # web UI container
     plan.append(("6 Security scan", security))
     if include_docker:
         builds = [

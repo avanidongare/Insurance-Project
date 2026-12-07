@@ -53,6 +53,7 @@ service in-process.
 | `EMAIL_BACKEND` / `SMS_BACKEND` | `log` | only `log` in v1 |
 | `MESSAGING_BACKEND` / `RABBITMQ_URL` | `memory` | `rabbitmq` starts the consumer (queue `notification-service.events`) |
 | `JWT_SECRET` / `JWT_ISSUER` / `JWT_AUDIENCE` | shared dev defaults | must match customer-service |
+| `RATE_LIMIT_PER_MINUTE` / `AUTH_RATE_LIMIT_PER_MINUTE` / `AI_RATE_LIMIT_PER_MINUTE` / `MAX_REQUEST_BYTES` / `RATE_LIMIT_ENABLED` | 300 / 20 / 20 / 1 MiB / true | HTTP security guardrails (SEC-15) |
 
 ## Tests
 

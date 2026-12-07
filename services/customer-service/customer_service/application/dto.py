@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from customer_service.domain.entities import Account, Address, CustomerProfile
+from customer_service.domain.kyc import KycRecord, KycStatus
 from insurance_shared.security.principal import Role
 
 
@@ -34,6 +35,19 @@ class CreateStaffCommand:
 class CustomerView:
     profile: CustomerProfile
     account: Account
+    kyc: KycRecord | None = None
+
+    @property
+    def kyc_status(self) -> KycStatus:
+        return self.kyc.status if self.kyc else KycStatus.NOT_STARTED
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitKycCommand:
+    pan: str
+    aadhaar_number: str
+    name_on_id: str
+    date_of_birth: date
 
 
 @dataclass(frozen=True, slots=True)

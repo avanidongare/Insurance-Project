@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, Numeric, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from insurance_shared.audit import AccessAuditMixin
 from insurance_shared.db import OutboxEventMixin, ProcessedEventMixin, UTCDateTime
 
 Money = Numeric(12, 2, asdecimal=True)
@@ -100,3 +101,7 @@ class ProcessedEventRow(ProcessedEventMixin, Base):
 
 class OutboxEventRow(OutboxEventMixin, Base):
     __tablename__ = "outbox_events"
+
+
+class AccessAuditRow(AccessAuditMixin, Base):
+    """SEC-12 / POL-BR-28."""

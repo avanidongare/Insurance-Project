@@ -65,7 +65,10 @@ Any other transition → `409 Conflict` (`invalid_state_transition`).
 Severity: `LOW` (≤ ₹25,000), `MEDIUM` (≤ ₹1,00,000), `HIGH` (> ₹1,00,000 or bodily injury / total loss / theft).
 
 ## Document types
-`FIR`, `DRIVING_LICENCE`, `REGISTRATION_CERTIFICATE` (RC), `REPAIR_ESTIMATE`, `INVOICE`, `PHOTO`, `OTHER`.
+`FIR`, `DRIVING_LICENCE`, `REGISTRATION_CERTIFICATE` (RC), `REPAIR_ESTIMATE`, `INVOICE`, `PHOTO`, `OTHER`,
+`ACCIDENT_REPORT` (police spot report / surveyor report), and the *medical documents* `MEDICAL_REPORT`,
+`HOSPITAL_BILL`, `DISCHARGE_SUMMARY` — accepted only on **injury claims** (`injury_involved = true`: owner-driver,
+passenger or third party injured).
 Mandatory set depends on category; `FIR` mandatory when amount > ₹50,000 or category ∈ {THEFT, THIRD_PARTY_LIABILITY}.
 
 ## Fraud indicators (flag codes)

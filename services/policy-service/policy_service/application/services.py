@@ -8,7 +8,7 @@ from insurance_shared.messaging.envelope import EventEnvelope
 from insurance_shared.security.principal import Principal, Role
 from policy_service import SERVICE_NAME
 from policy_service.application.dto import CreateQuoteCommand, LifecyclePolicy, Page, PurchaseCommand
-from policy_service.application.ports import Clock, UnitOfWork
+from policy_service.application.ports import Clock, CustomerKycGateway, UnitOfWork
 from policy_service.domain.entities import (
     HistoryEntry,
     Policy,
@@ -21,6 +21,7 @@ from policy_service.domain.entities import (
 from policy_service.domain.errors import (
     CustomerDeactivated,
     InvalidStartDate,
+    KycRequired,
     PolicyNotFound,
     QuoteNotFound,
     VehicleAlreadyInsured,
@@ -35,9 +36,14 @@ STAFF = (Role.ADJUSTER, Role.ADMIN)
 
 class PolicyApplicationService:
     def __init__(
-        self, uow_factory: Callable[[], UnitOfWork], clock: Clock, lifecycle: LifecyclePolicy | None = None
+        self,
+        uow_factory: Callable[[], UnitOfWork],
+        clock: Clock,
+        lifecycle: LifecyclePolicy | None = None,
+        kyc: CustomerKycGateway | None = None,
     ) -> None:
         self._uow_factory = uow_factory
+        self._kyc = kyc
         self._clock = clock
         self._cfg = lifecycle or LifecyclePolicy()
 
@@ -71,7 +77,8 @@ class PolicyApplicationService:
         return quote
 
     def purchase(self, principal: Principal, cmd: PurchaseCommand) -> Policy:
-        """FR-POL-02. POL-BR-05..08, 17, 18."""
+        """FR-POL-02. POL-BR-05..08, 17, 18, 27."""
+        self._ensure_kyc_verified(principal.subject)
         now, today = self._now()
         start = cmd.start_date or today
         if not today <= start <= today + timedelta(days=self._cfg.max_start_delay_days):
@@ -163,7 +170,9 @@ class PolicyApplicationService:
 
     # ------------------------------------------------------------------ lifecycle
     def renew(self, principal: Principal, policy_id: str) -> Policy:
-        """FR-POL-04. POL-BR-10..13; BR-03 via Policy.check_renewable."""
+        """FR-POL-04. POL-BR-10..13, 27; BR-03 via Policy.check_renewable."""
+        if principal.role is Role.CUSTOMER:  # renew is owner-only, so the caller is the policy holder
+            self._ensure_kyc_verified(principal.subject)
         now, today = self._now()
         with self._uow_factory() as uow:
             policy = self._load_for(uow, principal, policy_id, today, now, owner_only=True)
@@ -291,6 +300,14 @@ class PolicyApplicationService:
     def _ensure_customer_active(uow: UnitOfWork, customer_id: str) -> None:
         if uow.customers.is_deactivated(customer_id):
             raise CustomerDeactivated()
+
+    def _ensure_kyc_verified(self, customer_id: str) -> None:
+        """POL-BR-27: synchronous, outside the transaction; an unreachable customer-service fails closed."""
+        if self._kyc is None:
+            raise RuntimeError("KYC check needs a CustomerKycGateway")
+        if self._kyc.kyc_status(customer_id) != "VERIFIED":
+            logger.info("purchase blocked: kyc not verified", extra={"customer_id": customer_id})
+            raise KycRequired()
 
     def _ensure_vehicle_free(
         self, uow: UnitOfWork, registration: str, today: date, now: datetime, *, exclude_id: str | None

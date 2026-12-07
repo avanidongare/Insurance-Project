@@ -39,6 +39,7 @@ class DocumentValidator(Protocol):
         text: str,
         incident_date: date | None,
         vehicle_registration: str | None,
+        document_id: str | None = None,
     ) -> ValidationOutcome: ...
 
 

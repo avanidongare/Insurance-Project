@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol, Self
 
 from customer_service.domain.entities import Account, AccountStatus, CustomerProfile
+from customer_service.domain.kyc import KycRecord
 from insurance_shared.messaging.envelope import EventEnvelope
 from insurance_shared.security.principal import Role
 from insurance_shared.security.tokens import IssuedToken
@@ -36,11 +37,26 @@ class CustomerRepository(Protocol):
     ) -> tuple[list[tuple[CustomerProfile, Account]], int]: ...
 
 
+class KycRepository(Protocol):
+    def get(self, customer_id: str) -> KycRecord | None: ...
+
+    def save(self, record: KycRecord) -> None: ...
+
+    def verified_identity_exists(self, *, pan_digest: str, aadhaar_digest: str, exclude_customer_id: str) -> bool: ...
+
+
+class IdentityHasher(Protocol):
+    """Keyed one-way digest of an identity number (SEC-14): the number itself is never stored."""
+
+    def digest(self, kind: str, value: str) -> str: ...
+
+
 class UnitOfWork(Protocol):
     """One business transaction. Events added here are persisted to the outbox atomically (AR-06)."""
 
     accounts: AccountRepository
     customers: CustomerRepository
+    kyc: KycRepository
 
     def __enter__(self) -> Self: ...
 

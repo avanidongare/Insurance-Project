@@ -87,13 +87,14 @@ def _buy_policy(policy_client, headers: dict[str, str], registration: str) -> st
 
 
 def test_duplicate_fir_reopens_fraud_review(
-    customer_client, policy_client, claim_client, document_client, fraud_client
+    customer_client, policy_client, claim_client, document_client, fraud_client, complete_kyc
 ) -> None:
     today = business_date(datetime.now(UTC)).isoformat()
     _wire(policy_client, claim_client, document_client, fraud_client)
 
     customer_client.post("/api/v1/customers", json=CUSTOMER)
     customer = _login(customer_client, CUSTOMER["email"], CUSTOMER["password"])
+    complete_kyc(customer, CUSTOMER)  # FR-CUS-06: required to buy and to claim
     admin = _login(customer_client, ADMIN["email"], ADMIN["password"])
     customer_client.post(
         "/api/v1/staff",

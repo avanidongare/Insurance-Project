@@ -7,10 +7,14 @@ The browser only talks to this origin. ``/svc/<service>/api/v1/...`` is forwarde
 caller's bearer token passed through unchanged; each service still does its own authentication and authorisation.
 Only public ``/api/v1/`` paths are forwarded: ``/internal/*`` endpoints are never reachable from the browser.
 Local development front end. In production this sits behind the API gateway (docs/architecture.md).
+
+In containers each service has its own host: ``<SERVICE>_SERVICE_URL`` (e.g. ``POLICY_SERVICE_URL=http://policy-service:8002``)
+overrides ``http://$SERVICES_HOST:<port>`` per service; ``WEB_HOST`` / ``WEB_PORT`` set the listen address.
 """
 
 import os
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import httpx
@@ -31,15 +35,42 @@ SERVICES = {
 }
 _SAFE_PATH = re.compile(r"^api/v1/[A-Za-z0-9/_.-]*$")
 _FORWARD_REQUEST = ("authorization", "content-type", "accept", "x-correlation-id")
-_FORWARD_RESPONSE = ("content-type", "content-disposition", "x-correlation-id", "location", "www-authenticate")
+_FORWARD_RESPONSE = (
+    "content-type",
+    "content-disposition",
+    "x-correlation-id",
+    "location",
+    "www-authenticate",
+    "retry-after",
+)
 MAX_BODY = 11 * 1024 * 1024  # document-service accepts 10 MB files; leave room for multipart framing
+# SEC-15 for the browser-facing page: scripts only from this origin, no framing, no plugins, API calls same-origin.
+# Inline style attributes are used by the views, hence 'unsafe-inline' for styles only.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
+def service_base(service: str) -> str:
+    """Base URL of a service: ``<SERVICE>_SERVICE_URL`` if set (containers), else ``http://$SERVICES_HOST:<port>``."""
+    override = os.environ.get(f"{service.upper()}_SERVICE_URL")
+    return override.rstrip("/") if override else f"http://{HOST}:{SERVICES[service][1]}"
 
 
 def target_url(service: str, path: str) -> str | None:
     """Upstream URL for a proxied call, or None when the service or path is not allowed."""
     if service not in SERVICES or not _SAFE_PATH.match(path) or ".." in path:
         return None
-    return f"http://{HOST}:{SERVICES[service][1]}/{path}"
+    return f"{service_base(service)}/{path}"
 
 
 def _problem(status: int, error_type: str, detail: str) -> JSONResponse:
@@ -50,6 +81,13 @@ def _problem(status: int, error_type: str, detail: str) -> JSONResponse:
 def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     app = FastAPI(title="SureClaim web", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
     def client(timeout: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=timeout, transport=transport)
@@ -68,7 +106,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         async with client(2.0) as http:
             for key, (name, port) in SERVICES.items():
                 try:
-                    response = await http.get(f"http://{HOST}:{port}/health")
+                    response = await http.get(f"{service_base(key)}/health")
                     state = "online" if response.status_code == 200 else "degraded"
                 except httpx.HTTPError:
                     state = "offline"
@@ -101,4 +139,5 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
 app = create_app()
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("WEB_PORT", "3000")))
+    host = os.environ.get("WEB_HOST", "127.0.0.1")  # 0.0.0.0 inside the container
+    uvicorn.run(app, host=host, port=int(os.environ.get("WEB_PORT", "3000")), server_header=False)

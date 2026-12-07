@@ -26,5 +26,21 @@ class PolicySettings(BaseServiceSettings):
     azure_storage_connection_string: str | None = None  # dev / Azurite; prefer the account URL + Entra ID in Azure
     azure_storage_account_url: str | None = None  # e.g. https://<account>.blob.core.windows.net
 
+    # POL-BR-27: KYC lookup (no retry; failure = 503, fail closed).
+    customer_service_url: str = "http://localhost:8001"
+    customer_service_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+
+    # FR-POL-07 / POL-BR-30..35: policy assistant chatbot (RAG over the wordings above).
+    assistant_enabled: bool = True
+    assistant_top_k: int = Field(default=4, ge=1, le=8)
+    ai_backend: Literal["rules", "llm", "claude", "off"] = "rules"  # AI_BACKEND, shared with the other services
+    assistant_ai_backend: Literal["rules", "llm", "claude"] | None = None  # None -> follow AI_BACKEND
+
     consumer_queue: str = "policy-service.events"
     consumer_max_attempts: int = Field(default=3, ge=1, le=10)
+
+    @property
+    def effective_assistant_backend(self) -> str:
+        """POL-BR-32: ASSISTANT_AI_BACKEND, else AI_BACKEND ("off" there keeps the assistant on rules)."""
+        backend = self.assistant_ai_backend or self.ai_backend
+        return "rules" if backend == "off" else backend

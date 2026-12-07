@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, CheckConstraint, Index, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from insurance_shared.audit import AccessAuditMixin
 from insurance_shared.db import ProcessedEventMixin, UTCDateTime
 
 
@@ -77,3 +78,7 @@ class ClaimRefRow(Base):
 
 class ProcessedEventRow(ProcessedEventMixin, Base):
     __tablename__ = "processed_events"
+
+
+class AccessAuditRow(AccessAuditMixin, Base):
+    """SEC-12 / NOT-BR-14."""

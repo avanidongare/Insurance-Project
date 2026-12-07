@@ -8,10 +8,11 @@ from pathlib import Path
 
 from insurance_ai.base import (
     AgentResponse,
-    AzureOpenAIJSONClient,
-    ClaudeJSONClient,
+    JSONLLMClient,
     ResponseMetadata,
     cost_usd,
+    default_llm_client,
+    llm_backend_name,
     load_prompt,
     resolve_backend,
     timed,
@@ -50,12 +51,12 @@ def _ids(clauses: list[PolicyClause]) -> list[str]:
 
 
 class CoverageCheckAgent:
-    def __init__(self, backend: str | None = None, llm: ClaudeJSONClient | AzureOpenAIJSONClient | None = None) -> None:
+    def __init__(self, backend: str | None = None, llm: JSONLLMClient | None = None) -> None:
         self.backend = resolve_backend(backend)
         self.prompt = load_prompt(_DIR)
         self._llm = llm
         if self.backend == "claude" and self._llm is None:
-            self._llm = ClaudeJSONClient()
+            self._llm = default_llm_client()  # AI_PROVIDER / AI_MODEL (skill.md AI-PROV-01)
 
     @property
     def model(self) -> str | None:
@@ -64,7 +65,7 @@ class CoverageCheckAgent:
 
     def assess(self, data: CoverageCheckInput) -> AgentResponse[CoverageAssessment]:
         # Record which LLM service actually answered (e.g. "azure_openai"), not just "an LLM" (CLM-BR-28).
-        backend = getattr(self._llm, "backend_name", self.backend) if self.backend == "claude" else self.backend
+        backend = llm_backend_name(self._llm, self.backend)
         meta = ResponseMetadata(COMPONENT, backend, self.prompt.version)
         if self.backend == "rules" or not data.clauses:  # nothing retrieved: no LLM call, nothing to ground on
             output, meta.latency_ms = timed(lambda: self._assess_rules(data))

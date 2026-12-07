@@ -51,6 +51,7 @@ PYTHONPATH=services/claim-service POLICY_SERVICE_URL=http://localhost:8002 \
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///./data/claim.db` | |
 | `POLICY_SERVICE_URL` / `POLICY_SERVICE_TIMEOUT_SECONDS` | `http://localhost:8002` / 3 | CLM-BR-01/02 |
+| `CUSTOMER_SERVICE_URL` | `http://localhost:8001` | KYC check at submission, fail closed (CLM-BR-37); customer status for the decision (CLM-BR-31) |
 | `FRAUD_REVIEW_AMOUNT_THRESHOLD` | 100000.00 | BR-04 |
 | `AI_BACKEND` | `rules` | `claude` needs `ANTHROPIC_API_KEY`; `off` disables triage and the coverage check |
 | `COVERAGE_CHECK_ENABLED` / `COVERAGE_TOP_K` / `COVERAGE_TIMEOUT_SECONDS` | `true` / 6 / 2 | CLM-BR-21, 24 |
@@ -71,6 +72,7 @@ export ANTHROPIC_FOUNDRY_RESOURCE=<your-foundry-resource> COVERAGE_AI_MODEL=<dep
 ```
 | `MESSAGING_BACKEND` / `RABBITMQ_URL` | `memory` | `rabbitmq` starts consumer + outbox relay |
 | `CONSUMER_QUEUE` / `CONSUMER_MAX_ATTEMPTS` | `claim-service.events` / 3 | DLQ afterwards |
+| `RATE_LIMIT_PER_MINUTE` / `AUTH_RATE_LIMIT_PER_MINUTE` / `AI_RATE_LIMIT_PER_MINUTE` / `MAX_REQUEST_BYTES` / `RATE_LIMIT_ENABLED` | 300 / 20 / 20 / 1 MiB / true | HTTP security guardrails (SEC-15) |
 
 ## Tests
 

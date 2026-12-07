@@ -2,6 +2,8 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.4 | 2026-12-07 | `POST /api/v1/assistant/chat` — policy assistant chatbot (POL-BR-30…35) |
+| 1.3 | 2026-12-03 | `403 kyc_required` / `503 customer_service_unavailable` on purchase and renew (POL-BR-27); §12 access log |
 | 1.2 | 2026-12-02 | `503 wording_unavailable` on the wording search (POL-BR-26) |
 | 1.1 | 2026-12-02 | `POST /internal/policy-wordings/search` — clause retrieval for the coverage check (POL-BR-21…24) |
 | 1.0 | 2026-12-01 | Initial |
@@ -62,10 +64,11 @@ Request `{ "quote_id": string, "start_date": date | null }`
 | Status | Body / `type` |
 |---|---|
 | 201 | PolicyResponse, `Location: /api/v1/policies/{id}` |
-| 403 | `customer_deactivated` |
+| 403 | `customer_deactivated` / `kyc_required` (POL-BR-27) |
 | 404 | `quote_not_found` |
 | 409 | `quote_already_used` / `vehicle_already_insured` |
 | 422 | `quote_expired` / `invalid_start_date` / `validation_error` |
+| 503 | `customer_service_unavailable` (POL-BR-27) |
 
 Side effect: `policy.purchased`.
 
@@ -100,7 +103,8 @@ No body.
 | Status | Body / `type` |
 |---|---|
 | 200 | PolicyResponse (new term) |
-| 403 | `customer_deactivated` |
+| 403 | `customer_deactivated` / `kyc_required` (POL-BR-27) |
+| 503 | `customer_service_unavailable` (POL-BR-27) |
 | 404 | `policy_not_found` |
 | 409 | `policy_cancelled_cannot_renew` (BR-03) / `vehicle_already_insured` / `concurrent_modification` |
 | 422 | `renewal_window_not_open` / `renewal_grace_period_elapsed` / `vehicle_too_old_for_comprehensive` |
@@ -155,6 +159,42 @@ Request:
 | 422 | `validation_error` |
 | 503 | `wording_unavailable` — wording source not loaded yet, or no wording for that policy type (POL-BR-26) |
 
+## 13. Policy assistant chat — `POST /api/v1/assistant/chat` (CUSTOMER, ADJUSTER, ADMIN)
+
+Retrieval-augmented answer to a question about the policy wording (POL-BR-30…34). Stateless: the client sends the
+recent turns back in `history`. Read-only; nothing is stored. Rate limited by the `ai` bucket (POL-BR-35).
+
+Request (exactly one of `policy_id` / `policy_type`):
+
+| Field | Type | Constraints |
+|---|---|---|
+| `question` | string | 3–500 chars, trimmed (never logged — POL-BR-34) |
+| `policy_id` | string \| null | a policy the caller may read (POL-BR-15) |
+| `policy_type` | `COMPREHENSIVE` \| `THIRD_PARTY` \| null | |
+| `history` | `[{role: "user" \| "assistant", content: string 1–1000}]` | 0–6 items, oldest first |
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{answer, answered: bool, citations: [{clause_id, section, title, excerpt}], policy_type, policy_id \| null, wording_version, ai_backend, prompt_version, disclaimer}` |
+| 403 | `forbidden` (SYSTEM token) |
+| 404 | `policy_not_found` (unknown, or another customer's policy) |
+| 422 | `validation_error` (bad question / history, neither or both scopes) |
+| 503 | `wording_unavailable` (POL-BR-26) / `assistant_disabled` (POL-BR-35) |
+
+`citations[].excerpt` is the clause text cut to 300 chars at a word boundary. `answered = false` means the wording
+does not address the question; `citations` is then empty.
+
+## 12. Access log — `GET /api/v1/access-log` (ADMIN)
+SEC-12 audit trail of this service, newest first. Query: `actor_id`, `resource_id`, `action`
+(`read`|`create`|`update`|`delete`|`ai_input`), `since` (datetime), `limit` (1–200, default 50), `offset`.
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{items: [{id, occurred_at, actor_id, actor_role, action, method, route, resource_type, resource_id, status_code, outcome, detail, correlation_id}], total, limit, offset}` |
+| 401 | `not_authenticated` / `invalid_token` |
+| 403 | `forbidden` (non-ADMIN) |
+| 422 | `validation_error` |
+
 ## 11. Probes 🔓
 `GET /health` → `200 {"status": "ok", "service": "policy-service"}` · `GET /ready` → 200 / 503.
 
@@ -163,5 +203,14 @@ Request:
 |---|---|
 | `customer.deactivated` | Record customer as deactivated (POL-BR-08); idempotent on `event_id` (POL-BR-19). |
 
+## Outbound dependencies
+| Dependency | Use | Failure |
+|---|---|---|
+| customer-service `GET /internal/customers/{id}` (SYSTEM token) | KYC status before purchase / renew (POL-BR-27) | `503 customer_service_unavailable` |
+
 ## Common auth errors
 `401 not_authenticated`, `401 invalid_token`, `403 forbidden` — as customer-service.
+
+## Security guardrails (SEC-15)
+
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: `POST /api/v1/assistant/chat` uses the `ai` bucket (POL-BR-35); no `auth` routes. Responses carry the SEC-15 security headers.

@@ -1,7 +1,8 @@
 from datetime import date
 from enum import StrEnum
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 ALLOWED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png"})
@@ -15,6 +16,15 @@ class DocumentType(StrEnum):
     INVOICE = "INVOICE"
     PHOTO = "PHOTO"
     OTHER = "OTHER"
+    ACCIDENT_REPORT = "ACCIDENT_REPORT"
+    MEDICAL_REPORT = "MEDICAL_REPORT"
+    HOSPITAL_BILL = "HOSPITAL_BILL"
+    DISCHARGE_SUMMARY = "DISCHARGE_SUMMARY"
+
+
+MEDICAL_DOCUMENT_TYPES = frozenset(
+    {DocumentType.MEDICAL_REPORT, DocumentType.HOSPITAL_BILL, DocumentType.DISCHARGE_SUMMARY}
+)  # DOC-BR-16
 
 
 class IssueCode(StrEnum):
@@ -36,6 +46,11 @@ REQUIRED_FIELDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.INVOICE: ("invoice_number", "total_amount"),
     DocumentType.PHOTO: (),
     DocumentType.OTHER: (),
+    # DOC-BR-17
+    DocumentType.ACCIDENT_REPORT: ("report_number", "accident_date"),
+    DocumentType.MEDICAL_REPORT: ("hospital_name", "report_date"),
+    DocumentType.HOSPITAL_BILL: ("bill_number", "total_amount"),
+    DocumentType.DISCHARGE_SUMMARY: ("hospital_name", "admission_date", "discharge_date"),
 }
 EXTRACTABLE_FIELDS = (
     "fir_number",
@@ -47,6 +62,14 @@ EXTRACTABLE_FIELDS = (
     "chassis_number",
     "invoice_number",
     "total_amount",
+    # DOC-BR-17 — identifiers and dates only; clinical details (diagnosis etc.) are never extracted
+    "report_number",
+    "accident_date",
+    "hospital_name",
+    "report_date",
+    "bill_number",
+    "admission_date",
+    "discharge_date",
 )
 
 
@@ -68,13 +91,31 @@ class DocumentIssue(BaseModel):
     field: str | None = None
 
 
+class ExtractedField(BaseModel):
+    """One extracted key/value. A closed object, so strict JSON-schema providers (Azure OpenAI) accept it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal[EXTRACTABLE_FIELDS]  # type: ignore[valid-type]
+    value: str
+
+
 class DocumentExtraction(BaseModel):
     """What the LLM backend is allowed to return (no validity decision)."""
 
     model_config = ConfigDict(extra="forbid")
 
     detected_type: DocumentType
-    extracted_fields: dict[str, str] = Field(default_factory=dict)
+    extracted_fields: list[ExtractedField] = Field(default_factory=list)
+
+    @field_validator("extracted_fields", mode="before")
+    @classmethod
+    def _accept_mapping(cls, value: Any) -> Any:
+        """Also accept the older {name: value} mapping."""
+        return [{"name": k, "value": v} for k, v in value.items()] if isinstance(value, dict) else value
+
+    def fields(self) -> dict[str, str]:
+        return {f.name: f.value for f in self.extracted_fields}
 
 
 class DocumentValidation(BaseModel):

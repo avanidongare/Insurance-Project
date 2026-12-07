@@ -24,6 +24,7 @@ class ClaimProjection:
     vehicle_registration: str | None
     status: str
     updated_at: datetime
+    injury_involved: bool = False  # v1.1, DOC-BR-16
 
     @property
     def is_closed(self) -> bool:

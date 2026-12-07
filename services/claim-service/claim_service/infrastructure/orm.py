@@ -3,9 +3,22 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, Float, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    false,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from insurance_shared.audit import AccessAuditMixin
 from insurance_shared.db import OutboxEventMixin, ProcessedEventMixin, UTCDateTime
 
 Money = Numeric(12, 2, asdecimal=True)
@@ -43,6 +56,8 @@ class ClaimRow(Base):
     approved_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     fir_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     has_witness: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # v1.7 (CLM-BR-29): server default so existing databases gain it via add_missing_columns
+    injury_involved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
     reported_date: Mapped[date] = mapped_column(Date, nullable=False)
     late_reported: Mapped[bool] = mapped_column(Boolean, nullable=False)
     prior_claims_12m: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -115,9 +130,51 @@ class CoverageAssessmentRow(Base):
     assessed_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
 
 
+class ClaimDocumentRow(Base):
+    """specs/database-schema.md v1.7 (CLM-BR-30): validation outcomes only, never document contents."""
+
+    __tablename__ = "claim_documents"
+
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claims.id"), nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_valid: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    issues: Mapped[str] = mapped_column(Text, nullable=False)
+    validated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+
+
+class DecisionRecommendationRow(Base):
+    """specs/database-schema.md v1.7 (CLM-BR-34). Separate table: re-runs never touch the claim version."""
+
+    __tablename__ = "decision_recommendations"
+    __table_args__ = (
+        CheckConstraint("recommendation IN ('ACCEPT','REJECT','REFER')", name="ck_decision_recommendation"),
+    )
+
+    claim_id: Mapped[str] = mapped_column(String(36), ForeignKey("claims.id"), primary_key=True)
+    recommendation: Mapped[str] = mapped_column(String(8), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    reasons: Mapped[str] = mapped_column(Text, nullable=False)
+    missing_information: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(String(500), nullable=False)
+    inputs: Mapped[str] = mapped_column(Text, nullable=False)
+    ai_backend: Mapped[str] = mapped_column(String(16), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    guard_violations: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    recommended_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    adjuster_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    adjuster_agreed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
 class ProcessedEventRow(ProcessedEventMixin, Base):
     __tablename__ = "processed_events"
 
 
 class OutboxEventRow(OutboxEventMixin, Base):
     __tablename__ = "outbox_events"
+
+
+class AccessAuditRow(AccessAuditMixin, Base):
+    """SEC-12 / CLM-BR-40."""

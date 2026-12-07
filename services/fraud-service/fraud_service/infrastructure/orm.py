@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, CheckConstraint, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from insurance_shared.audit import AccessAuditMixin
 from insurance_shared.db import OutboxEventMixin, ProcessedEventMixin, UTCDateTime
 
 
@@ -73,3 +74,7 @@ class ProcessedEventRow(ProcessedEventMixin, Base):
 
 class OutboxEventRow(OutboxEventMixin, Base):
     __tablename__ = "outbox_events"
+
+
+class AccessAuditRow(AccessAuditMixin, Base):
+    """SEC-12 / FRD-BR-14."""

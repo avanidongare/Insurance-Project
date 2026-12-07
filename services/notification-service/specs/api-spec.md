@@ -2,6 +2,7 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.1 | 2026-12-03 | §4 access log (NOT-BR-14) |
 | 1.0 | 2026-12-02 | Initial |
 
 Base URL (local): `http://localhost:8006`. Conventions and RFC 7807 errors: `skill.md` §5. **Inbox endpoints
@@ -43,6 +44,17 @@ No body. Idempotent (NOT-BR-12).
 | 403 | `forbidden` (non-customer token) |
 | 404 | `notification_not_found` (unknown, another customer's, or not an in-app notification) |
 
+## 4. Access log — `GET /api/v1/access-log` (ADMIN)
+SEC-12 audit trail of this service, newest first. Query: `actor_id`, `resource_id`, `action`
+(`read`|`create`|`update`|`delete`|`ai_input`), `since` (datetime), `limit` (1–200, default 50), `offset`.
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{items: [{id, occurred_at, actor_id, actor_role, action, method, route, resource_type, resource_id, status_code, outcome, detail, correlation_id}], total, limit, offset}` |
+| 401 | `not_authenticated` / `invalid_token` |
+| 403 | `forbidden` (non-ADMIN) |
+| 422 | `validation_error` |
+
 ## 3. Probes 🔓
 `GET /health` → `200 {"status": "ok", "service": "notification-service"}` · `GET /ready` → 200 / 503.
 
@@ -59,3 +71,7 @@ No body. Idempotent (NOT-BR-12).
 
 ## Published events
 None.
+
+## Security guardrails (SEC-15)
+
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: no `auth` or `ai` routes (default limit only). Responses carry the SEC-15 security headers.

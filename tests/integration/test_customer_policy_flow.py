@@ -36,7 +36,7 @@ def _login(client, email: str, password: str) -> dict[str, str]:  # type: ignore
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_customer_token_buys_policy_and_deactivation_propagates(customer_client, policy_client) -> None:
+def test_customer_token_buys_policy_and_deactivation_propagates(customer_client, policy_client, complete_kyc) -> None:
     customer_bus: InMemoryEventBus = customer_client.app.state.publisher
     policy_service = policy_client.app.state.policy_service
     delivered: list[bool] = []
@@ -50,6 +50,7 @@ def test_customer_token_buys_policy_and_deactivation_propagates(customer_client,
     # AC-POL-18: a JWT issued by customer-service is accepted by policy-service.
     customer_id = customer_client.post("/api/v1/customers", json=REGISTRATION).json()["id"]
     headers = _login(customer_client, REGISTRATION["email"], REGISTRATION["password"])
+    complete_kyc(headers, REGISTRATION)  # FR-CUS-06: required to buy and to claim
     quote = policy_client.post("/api/v1/quotes", json=QUOTE, headers=headers)
     assert quote.status_code == 201, quote.text
     policy = policy_client.post("/api/v1/policies", json={"quote_id": quote.json()["id"]}, headers=headers)

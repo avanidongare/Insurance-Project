@@ -51,6 +51,26 @@ Unique: `(notification_id, channel)`.
 | `claim_number` | VARCHAR(20) | NOT NULL |
 | `created_at`, `updated_at` | DATETIME(tz) | NOT NULL |
 
+## `access_audit_log` (SEC-12; same shape in every service)
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | VARCHAR(36) | PK |
+| `occurred_at` | DATETIME(tz) | NOT NULL |
+| `actor_id` | VARCHAR(64) | NULL (unauthenticated) — account id, or `ai:<agent>` for `ai_input` |
+| `actor_role` | VARCHAR(16) | NULL — `CUSTOMER`, `ADJUSTER`, `ADMIN`, `SYSTEM`, `AI` |
+| `action` | VARCHAR(16) | NOT NULL — `read`, `create`, `update`, `delete`, `ai_input` |
+| `method` | VARCHAR(8) | NULL — HTTP method (null for `ai_input`) |
+| `route` | VARCHAR(200) | NULL — route template, e.g. `/api/v1/claims/{claim_id}` |
+| `resource_type` | VARCHAR(40) | NULL — e.g. `claim`, `customer`, `document` |
+| `resource_id` | VARCHAR(64) | NULL — id taken from the path |
+| `status_code` | INTEGER | NULL |
+| `outcome` | VARCHAR(8) | NOT NULL — `allowed`, `denied`, `error` |
+| `detail` | VARCHAR(200) | NULL — `ai_input`: provider and model; never request or response bodies |
+| `correlation_id` | VARCHAR(64) | NULL |
+
+Indexes: `ix_access_audit_occurred_at`, `ix_access_audit_actor (actor_id, occurred_at)`,
+`ix_access_audit_resource (resource_id, occurred_at)`.
+
 ## `processed_events` (AR-07)
 `event_id` VARCHAR(36) PK · `event_type` VARCHAR(100) · `processed_at` DATETIME(tz).
 

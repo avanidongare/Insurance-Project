@@ -95,7 +95,9 @@ def _transition(claim_client, claim_id: str, headers: dict[str, str], **body: ob
     return claim_client.post(f"/api/v1/claims/{claim_id}/transitions", headers=headers, json=body)
 
 
-def test_claim_lifecycle_across_services(customer_client, policy_client, claim_client, document_client) -> None:
+def test_claim_lifecycle_across_services(
+    customer_client, policy_client, claim_client, document_client, complete_kyc
+) -> None:
     today = business_date(datetime.now(UTC)).isoformat()
     claims = claim_client.app.state.claim_service
     documents = document_client.app.state.document_service
@@ -110,6 +112,7 @@ def test_claim_lifecycle_across_services(customer_client, policy_client, claim_c
     # customer-service: register customer, create an adjuster
     customer_client.post("/api/v1/customers", json=CUSTOMER)
     customer = _login(customer_client, CUSTOMER["email"], CUSTOMER["password"])
+    complete_kyc(customer, CUSTOMER)  # FR-CUS-06: required to buy and to claim
     admin = _login(customer_client, ADMIN["email"], ADMIN["password"])
     customer_client.post(
         "/api/v1/staff",

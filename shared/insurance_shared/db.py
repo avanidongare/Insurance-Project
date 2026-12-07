@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import DateTime, Engine, Integer, String, Text, create_engine, event
+from sqlalchemy import DateTime, Engine, Integer, MetaData, String, Text, create_engine, event, inspect, text
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, sessionmaker
+from sqlalchemy.schema import CreateColumn
 from sqlalchemy.types import TypeDecorator
 
 
@@ -48,6 +49,33 @@ def create_db_engine(database_url: str, **kwargs: Any) -> Engine:
             cursor.close()
 
     return engine
+
+
+def add_missing_columns(engine: Engine, metadata: MetaData) -> list[str]:
+    """Additive schema evolution for existing databases until Alembic lands (roadmap M7).
+
+    ``create_all`` creates missing tables but never alters existing ones. This adds columns that the models declare and
+    an existing table lacks. Only additive, backfill-free changes are allowed: the column must be nullable or have a
+    server default, otherwise this raises instead of guessing. Returns ``"table.column"`` for each column added.
+    """
+    inspector = inspect(engine)
+    added: list[str] = []
+    with engine.begin() as conn:
+        for table in metadata.sorted_tables:
+            if not inspector.has_table(table.name):
+                continue
+            existing = {column["name"] for column in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in existing:
+                    continue
+                if column.primary_key or (not column.nullable and column.server_default is None):
+                    raise RuntimeError(f"cannot add {table.name}.{column.name} without a migration")
+                ddl = CreateColumn(column).compile(dialect=engine.dialect)
+                quoted = engine.dialect.identifier_preparer.quote(table.name)
+                # Identifiers come from the service's own ORM metadata, never from input.
+                conn.execute(text(f"ALTER TABLE {quoted} ADD COLUMN {ddl}"))  # nosec B608
+                added.append(f"{table.name}.{column.name}")
+    return added
 
 
 def create_session_factory(engine: Engine) -> sessionmaker:

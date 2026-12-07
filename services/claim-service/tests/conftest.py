@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from claim_service.config import ClaimSettings
-from claim_service.domain.errors import CoverageCheckUnavailable, PolicyServiceUnavailable
+from claim_service.domain.entities import CustomerSnapshot
+from claim_service.domain.errors import CoverageCheckUnavailable, CustomerServiceUnavailable, PolicyServiceUnavailable
 from claim_service.domain.rules import PolicySnapshot
 from claim_service.infrastructure.coverage import RagCoverageChecker, RetrievedWording
 from claim_service.main import create_app
@@ -81,6 +82,30 @@ class FakeWordingRetriever:
         return RetrievedWording(f"PW-TEST-{policy_type}", clauses)
 
 
+class FakeCustomerGateway:
+    """customer-service stand-in (CLM-BR-31): status per customer id; ``down`` simulates an outage."""
+
+    def __init__(self) -> None:
+        self.statuses: dict[str, str] = {}
+        self.kyc: dict[str, str] = {}  # CLM-BR-37: VERIFIED unless set
+        self.down = False
+        self.calls: list[str] = []
+
+    def get_customer(self, customer_id: str) -> CustomerSnapshot | None:
+        self.calls.append(customer_id)
+        if self.down:
+            raise CustomerServiceUnavailable()
+        status = self.statuses.get(customer_id, "ACTIVE")
+        if status == "UNKNOWN":
+            return None
+        return CustomerSnapshot(customer_id, status, date(2024, 1, 10), self.kyc.get(customer_id, "VERIFIED"))
+
+
+@pytest.fixture
+def customer_gateway() -> FakeCustomerGateway:
+    return FakeCustomerGateway()
+
+
 @pytest.fixture
 def clock() -> FrozenClock:
     return FrozenClock(datetime(2026, 6, 15, 6, 0, tzinfo=UTC))  # 11:30 IST, 15 Jun 2026
@@ -103,10 +128,16 @@ def settings(tmp_path: Path) -> ClaimSettings:
 
 @pytest.fixture
 def client(
-    settings: ClaimSettings, clock: FrozenClock, gateway: FakePolicyGateway, wording_retriever: FakeWordingRetriever
+    settings: ClaimSettings,
+    clock: FrozenClock,
+    gateway: FakePolicyGateway,
+    wording_retriever: FakeWordingRetriever,
+    customer_gateway: FakeCustomerGateway,
 ) -> Iterator[TestClient]:
     checker = RagCoverageChecker(wording_retriever, CoverageCheckAgent(backend="rules"), top_k=settings.coverage_top_k)
-    app = create_app(settings, clock=clock, policy_gateway=gateway, coverage_checker=checker)
+    app = create_app(
+        settings, clock=clock, policy_gateway=gateway, coverage_checker=checker, customer_gateway=customer_gateway
+    )
     with TestClient(app) as test_client:
         yield test_client
 

@@ -18,10 +18,12 @@ from document_service.domain.errors import (
     DocumentNotFound,
     EmptyFile,
     FileTooLarge,
+    MedicalDocumentsNotApplicable,
     UnsupportedMediaType,
 )
 from document_service.domain.rules import (
     EXTENSION_FOR,
+    MEDICAL_DOC_TYPES,
     DocType,
     ValidationStatus,
     sanitize_filename,
@@ -78,6 +80,8 @@ class DocumentApplicationService:
             claim = self._claim_for(uow, principal, cmd.claim_id)
             if claim.is_closed:
                 raise ClaimClosed()
+            if cmd.doc_type in MEDICAL_DOC_TYPES and not claim.injury_involved:
+                raise MedicalDocumentsNotApplicable()  # DOC-BR-16: health data only where it is needed
             if not cmd.data:
                 raise EmptyFile()
             if len(cmd.data) > self.limits.max_bytes:
@@ -149,6 +153,7 @@ class DocumentApplicationService:
                 text=text,
                 incident_date=claim.incident_date,
                 vehicle_registration=claim.vehicle_registration,
+                document_id=document.id,
             )
         except Exception:
             logger.warning("document validation failed; left PENDING", exc_info=True)
@@ -221,6 +226,7 @@ class DocumentApplicationService:
                     vehicle_registration=d.get("vehicle_registration"),
                     status="SUBMITTED",
                     updated_at=now,
+                    injury_involved=bool(d.get("injury_involved", False)),
                 )
             )
 

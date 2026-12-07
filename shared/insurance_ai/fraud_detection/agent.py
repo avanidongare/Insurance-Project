@@ -7,9 +7,11 @@ from pathlib import Path
 
 from insurance_ai.base import (
     AgentResponse,
-    ClaudeJSONClient,
+    JSONLLMClient,
     ResponseMetadata,
     cost_usd,
+    default_llm_client,
+    llm_backend_name,
     load_prompt,
     resolve_backend,
     timed,
@@ -50,6 +52,10 @@ def _is_night(time_str: str | None) -> bool:
         return False
     hour = int(time_str.split(":")[0])
     return hour >= 23 or hour < 5
+
+
+# FRD-BR-13: the only flag the LLM decides; every other flag is a fact computed in code.
+JUDGEMENT_FLAGS = frozenset({FraudFlagCode.INCONSISTENT_DESCRIPTION})
 
 
 def flag_conditions(data: FraudAssessmentInput, t: FraudThresholds) -> dict[FraudFlagCode, Callable[[], str | None]]:
@@ -124,17 +130,17 @@ class FraudDetectionAgent:
         self,
         backend: str | None = None,
         thresholds: FraudThresholds | None = None,
-        llm: ClaudeJSONClient | None = None,
+        llm: JSONLLMClient | None = None,
     ) -> None:
         self.backend = resolve_backend(backend)
         self.thresholds = thresholds or FraudThresholds.from_env()
         self.prompt = load_prompt(_DIR)
         self._llm = llm
         if self.backend == "claude" and self._llm is None:
-            self._llm = ClaudeJSONClient()
+            self._llm = default_llm_client()  # AI_PROVIDER / AI_MODEL (skill.md AI-PROV-01)
 
     def assess(self, data: FraudAssessmentInput) -> AgentResponse[FraudAssessment]:
-        meta = ResponseMetadata(COMPONENT, self.backend, self.prompt.version)
+        meta = ResponseMetadata(COMPONENT, llm_backend_name(self._llm, self.backend), self.prompt.version)
         if self.backend == "rules":
             output, meta.latency_ms = timed(lambda: self._assess_rules(data))
         else:
@@ -183,4 +189,13 @@ class FraudDetectionAgent:
                 meta.guard_violations.append(f"ungrounded_flag:{flag.code.value}")
                 continue
             grounded.append(FraudFlag(code=flag.code, weight=FLAG_WEIGHTS[flag.code], reason=flag.reason))
+        # FRD-BR-13: factual flags never depend on the model - restore any it left out.
+        listed = {f.code for f in grounded}
+        for code, condition in conditions.items():
+            if code in JUDGEMENT_FLAGS or code in listed:
+                continue
+            reason = condition()
+            if reason:
+                meta.guard_violations.append(f"omitted_flag:{code.value}")
+                grounded.append(FraudFlag(code=code, weight=FLAG_WEIGHTS[code], reason=reason))
         return self._finalise(data, grounded, raw.rationale)

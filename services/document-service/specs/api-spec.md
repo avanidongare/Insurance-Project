@@ -2,6 +2,8 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.2 | 2026-12-03 | §7 access log (DOC-BR-19) |
+| 1.1 | 2026-12-03 | New `doc_type`s ACCIDENT_REPORT, MEDICAL_REPORT, HOSPITAL_BILL, DISCHARGE_SUMMARY; `422 medical_documents_not_applicable` (DOC-BR-16) |
 | 1.0 | 2026-12-01 | Initial |
 
 Base URL (local): `http://localhost:8004`. Conventions and RFC 7807 errors: `skill.md` §5. JWTs from customer-service.
@@ -36,7 +38,7 @@ Base URL (local): `http://localhost:8004`. Conventions and RFC 7807 errors: `ski
 | 409 | `claim_closed` / `document_already_uploaded` |
 | 413 | `file_too_large` |
 | 415 | `unsupported_media_type` |
-| 422 | `empty_file` / `document_limit_reached` / `validation_error` |
+| 422 | `empty_file` / `document_limit_reached` / `medical_documents_not_applicable` (DOC-BR-16) / `validation_error` |
 
 Side effects: `document.uploaded`; `document.validated` when status is VALID/INVALID.
 
@@ -62,6 +64,17 @@ Request `{ "is_valid": bool, "note": string 5–500 }`
 
 Side effect: `document.validated` with `validated_by = <adjuster id>`.
 
+## 7. Access log — `GET /api/v1/access-log` (ADMIN)
+SEC-12 audit trail of this service, newest first. Query: `actor_id`, `resource_id`, `action`
+(`read`|`create`|`update`|`delete`|`ai_input`), `since` (datetime), `limit` (1–200, default 50), `offset`.
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{items: [{id, occurred_at, actor_id, actor_role, action, method, route, resource_type, resource_id, status_code, outcome, detail, correlation_id}], total, limit, offset}` |
+| 401 | `not_authenticated` / `invalid_token` |
+| 403 | `forbidden` (non-ADMIN) |
+| 422 | `validation_error` |
+
 ## 6. Probes 🔓
 `GET /health` → `200 {"status": "ok", "service": "document-service"}` · `GET /ready` → 200 / 503 (DB and document root writable).
 
@@ -70,3 +83,7 @@ Side effect: `document.validated` with `validated_by = <adjuster id>`.
 |---|---|
 | `claim.submitted` | `claim_id, claim_number, customer_id, incident_date, vehicle_registration` |
 | `claim.status_changed` | `claim_id, to_status` |
+
+## Security guardrails (SEC-15)
+
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: `ai`: `POST /api/v1/claims/{id}/documents`; `MAX_REQUEST_BYTES` 11 MiB and `multipart/form-data` allowed on that route. Responses carry the SEC-15 security headers.

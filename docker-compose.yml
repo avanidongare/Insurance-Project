@@ -1,9 +1,12 @@
-# Local stack: RabbitMQ + implemented services. Add each service when it reaches "complete" (docs/service-map.md).
-#   JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+# Local stack: RabbitMQ + implemented services + web UI. Add each service when it reaches "complete" (docs/service-map.md).
+#   docker compose up -d --build                  # build locally and run (JWT_SECRET comes from .env)
+#   python scripts/docker_publish.py --push       # build, tag and push every image to Docker Hub
+#   docker compose pull && docker compose up -d   # deploy the pushed images
+# Images are named ${DOCKERHUB_NAMESPACE}/insurance-<service>:${IMAGE_TAG} (defaults: sureclaim / latest).
 services:
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
-    ports: ["5672:5672", "15672:15672"]
+    ports: ["5672:5672", "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -11,6 +14,7 @@ services:
       retries: 10
 
   customer-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-customer-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/customer-service/Dockerfile
@@ -22,11 +26,13 @@ services:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@insurer.example.com}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Change-Me-12345}
+      KYC_HASH_KEY: ${KYC_HASH_KEY:-}  # CUS-BR-23: HMAC key for PAN/Aadhaar digests (>= 32 bytes; required in production)
     volumes: ["customer-data:/app/data"]
     depends_on:
       rabbitmq: { condition: service_healthy }
 
   policy-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-policy-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/policy-service/Dockerfile
@@ -43,11 +49,27 @@ services:
       WORDING_REFRESH_SECONDS: ${WORDING_REFRESH_SECONDS:-300}
       AZURE_STORAGE_ACCOUNT_URL: ${AZURE_STORAGE_ACCOUNT_URL:-}
       AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-}
+      CUSTOMER_SERVICE_URL: http://customer-service:8001  # POL-BR-27 KYC check before purchase / renewal
+      # Policy assistant chatbot (POL-BR-30..35): rules by default; ASSISTANT_AI_BACKEND=llm uses AI_PROVIDER / AI_MODEL
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-true}
+      ASSISTANT_AI_BACKEND: ${ASSISTANT_AI_BACKEND:-}
+      AI_BACKEND: ${AI_BACKEND:-rules}
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_FOUNDRY_RESOURCE: ${ANTHROPIC_FOUNDRY_RESOURCE:-}
+      ANTHROPIC_FOUNDRY_API_KEY: ${ANTHROPIC_FOUNDRY_API_KEY:-}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      OPENAI_API_VERSION: ${OPENAI_API_VERSION:-}
     volumes: ["policy-data:/app/data"]
     depends_on:
       rabbitmq: { condition: service_healthy }
+      customer-service: { condition: service_started }
 
   claim-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-claim-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/claim-service/Dockerfile
@@ -58,11 +80,17 @@ services:
       MESSAGING_BACKEND: rabbitmq
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       POLICY_SERVICE_URL: http://policy-service:8002
+      CUSTOMER_SERVICE_URL: http://customer-service:8001  # CLM-BR-31 decision recommendation
+      DECISION_AI_BACKEND: ${DECISION_AI_BACKEND:-}  # CLM-BR-35; blank = follow AI_BACKEND
       FRAUD_REVIEW_AMOUNT_THRESHOLD: ${FRAUD_REVIEW_AMOUNT_THRESHOLD:-100000.00}
       AI_BACKEND: ${AI_BACKEND:-rules}
+      # LLM provider for every agent (skill.md AI-PROV-01): e.g. AI_BACKEND=llm AI_PROVIDER=azure_openai AI_MODEL=gpt-4o
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-}
       # RAG generation (CLM-BR-26..28): e.g. COVERAGE_AI_BACKEND=llm COVERAGE_AI_PROVIDER=azure_openai COVERAGE_AI_MODEL=gpt-4o
       COVERAGE_AI_BACKEND: ${COVERAGE_AI_BACKEND:-}
-      COVERAGE_AI_PROVIDER: ${COVERAGE_AI_PROVIDER:-anthropic}
+      COVERAGE_AI_PROVIDER: ${COVERAGE_AI_PROVIDER:-}  # blank = AI_PROVIDER
       COVERAGE_AI_MODEL: ${COVERAGE_AI_MODEL:-}
       COVERAGE_AI_FALLBACK_MODEL: ${COVERAGE_AI_FALLBACK_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -76,8 +104,10 @@ services:
     depends_on:
       rabbitmq: { condition: service_healthy }
       policy-service: { condition: service_started }
+      customer-service: { condition: service_started }
 
   document-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-document-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/document-service/Dockerfile
@@ -88,11 +118,22 @@ services:
       MESSAGING_BACKEND: rabbitmq
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       AI_BACKEND: ${AI_BACKEND:-rules}
+      # LLM provider for every agent (skill.md AI-PROV-01): e.g. AI_BACKEND=llm AI_PROVIDER=azure_openai AI_MODEL=gpt-4o
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_FOUNDRY_RESOURCE: ${ANTHROPIC_FOUNDRY_RESOURCE:-}
+      ANTHROPIC_FOUNDRY_API_KEY: ${ANTHROPIC_FOUNDRY_API_KEY:-}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      OPENAI_API_VERSION: ${OPENAI_API_VERSION:-}
     volumes: ["document-data:/app/data"]
     depends_on:
       rabbitmq: { condition: service_healthy }
 
   fraud-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-fraud-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/fraud-service/Dockerfile
@@ -103,6 +144,17 @@ services:
       MESSAGING_BACKEND: rabbitmq
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       AI_BACKEND: ${AI_BACKEND:-rules}
+      FRAUD_AI_BACKEND: ${FRAUD_AI_BACKEND:-}  # FRD-BR-04; blank = follow AI_BACKEND
+      # LLM provider for every agent (skill.md AI-PROV-01): e.g. AI_BACKEND=llm AI_PROVIDER=azure_openai AI_MODEL=gpt-4o
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_FOUNDRY_RESOURCE: ${ANTHROPIC_FOUNDRY_RESOURCE:-}
+      ANTHROPIC_FOUNDRY_API_KEY: ${ANTHROPIC_FOUNDRY_API_KEY:-}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      OPENAI_API_VERSION: ${OPENAI_API_VERSION:-}
       # BR-04: must be the same value claim-service uses
       FRAUD_REVIEW_AMOUNT_THRESHOLD: ${FRAUD_REVIEW_AMOUNT_THRESHOLD:-100000.00}
       FRAUD_RISK_SCORE_THRESHOLD: ${FRAUD_RISK_SCORE_THRESHOLD:-70}
@@ -111,6 +163,7 @@ services:
       rabbitmq: { condition: service_healthy }
 
   notification-service:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-notification-service:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: services/notification-service/Dockerfile
@@ -123,6 +176,27 @@ services:
     volumes: ["notification-data:/app/data"]
     depends_on:
       rabbitmq: { condition: service_healthy }
+
+  web:
+    image: ${DOCKERHUB_NAMESPACE:-sureclaim}/insurance-web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports: ["3000:3000"]
+    environment:
+      CUSTOMER_SERVICE_URL: http://customer-service:8001
+      POLICY_SERVICE_URL: http://policy-service:8002
+      CLAIM_SERVICE_URL: http://claim-service:8003
+      DOCUMENT_SERVICE_URL: http://document-service:8004
+      FRAUD_SERVICE_URL: http://fraud-service:8005
+      NOTIFICATION_SERVICE_URL: http://notification-service:8006
+    depends_on:
+      - customer-service
+      - policy-service
+      - claim-service
+      - document-service
+      - fraud-service
+      - notification-service
 
 volumes:
   customer-data:

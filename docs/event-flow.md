@@ -25,14 +25,15 @@ Each consumer owns a durable queue `<service>.events` bound to the keys it needs
 | `customer.registered` | customer | `customer_id, full_name, email` | notification |
 | `customer.updated` | customer | `customer_id, changed_fields[]` | notification |
 | `customer.deactivated` | customer | `customer_id` | policy, notification |
+| `customer.kyc_verified` | customer | `customer_id` (no PAN / Aadhaar, SEC-14) | — (informational; policy and claim check KYC synchronously, POL-BR-27 / CLM-BR-37) |
 | `policy.purchased` | policy | `policy_id, customer_id, policy_number, start_date, end_date, sum_insured` | notification |
 | `policy.renewed` | policy | `policy_id, customer_id, new_end_date` | notification |
 | `policy.cancelled` | policy | `policy_id, customer_id, reason` | claim, notification |
 | `policy.expired` | policy | `policy_id, customer_id` | notification |
-| `claim.submitted` | claim | `claim_id, claim_number, customer_id, policy_id, policy_number, policy_type, vehicle_registration, amount, sum_insured, policy_start_date, incident_date, incident_time, reported_date, fir_number, has_witness, prior_claims_12m, description, category, severity` | fraud, document, notification |
+| `claim.submitted` | claim | `claim_id, claim_number, customer_id, policy_id, policy_number, policy_type, vehicle_registration, amount, sum_insured, policy_start_date, incident_date, incident_time, reported_date, fir_number, has_witness, injury_involved, prior_claims_12m, description, category, severity` | fraud, document, notification |
 | `claim.status_changed` | claim | `claim_id, claim_number, customer_id, from_status, to_status, reason, actor_id` | document, notification |
 | `document.uploaded` | document | `document_id, claim_id, customer_id, doc_type, sha256, duplicate_document` | fraud (re-assessment on duplicates) |
-| `document.validated` | document | `document_id, claim_id, doc_type, is_valid, issues[], validated_by` | claim |
+| `document.validated` | document | `document_id, claim_id, doc_type, is_valid, issues[], validated_by` | claim (FIR guard + document facts for the decision recommendation) |
 | `fraud.assessed` | fraud | `claim_id, assessment_version, risk_score, risk_level, flags[], requires_manual_review` | claim |
 | `fraud.review_completed` | fraud | `claim_id, outcome, reviewer_id, assessment_version` | claim, notification |
 

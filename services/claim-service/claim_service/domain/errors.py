@@ -1,4 +1,6 @@
-from insurance_shared.errors import BusinessRuleViolation, Conflict, NotFound, ServiceUnavailable
+from decimal import Decimal
+
+from insurance_shared.errors import BusinessRuleViolation, Conflict, Forbidden, NotFound, ServiceUnavailable
 
 
 def _rule(error_type: str, message: str) -> BusinessRuleViolation:
@@ -40,6 +42,34 @@ class CoverageCheckUnavailable(ServiceUnavailable):
         super().__init__("The coverage check is unavailable; please retry shortly.")
 
 
+class CustomerServiceUnavailable(ServiceUnavailable):
+    error_type = "customer_service_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The customer service is unavailable.")
+
+
+class DecisionNotRecommended(NotFound):
+    error_type = "decision_not_recommended"
+
+    def __init__(self) -> None:
+        super().__init__("No decision recommendation has been recorded for this claim yet.")
+
+
+class DecisionNotApplicable(Conflict):
+    error_type = "decision_not_applicable"
+
+    def __init__(self, status: str) -> None:
+        super().__init__(f"A decision recommendation is only available for claims IN_REVIEW (this claim is {status}).")
+
+
+class DecisionRecommendationUnavailable(ServiceUnavailable):
+    error_type = "decision_recommendation_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The decision recommendation is unavailable; please retry shortly.")
+
+
 class DuplicateClaim(Conflict):
     error_type = "duplicate_claim"
 
@@ -67,8 +97,42 @@ def fir_document_required() -> BusinessRuleViolation:
     return _rule("fir_document_required", "A valid FIR document is required before approving this claim.")  # BR-02
 
 
-def claim_exceeds_sum_insured() -> BusinessRuleViolation:
-    return _rule("claim_exceeds_sum_insured", "The claim amount exceeds the policy sum insured.")  # BR-05
+def _inr(amount: Decimal) -> str:
+    """Indian digit grouping: 100000.5 -> "1,00,000.50"."""
+    whole, frac = f"{amount:.2f}".split(".")
+    sign, whole = ("-", whole[1:]) if whole.startswith("-") else ("", whole)
+    head, tail = whole[:-3], whole[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return sign + ",".join([*groups, tail]) + "." + frac
+
+
+def _amount_error(error_type: str, message: str, **ctx: str) -> BusinessRuleViolation:
+    """A rule violation on ``claim_amount`` with a field-level error, so the claim form can mark the field."""
+    error: dict = {"loc": ["body", "claim_amount"], "type": error_type, "msg": message}
+    if ctx:
+        error["ctx"] = ctx
+    return BusinessRuleViolation(message, error_type=error_type, errors=[error])
+
+
+def claim_exceeds_sum_insured(sum_insured: Decimal | None = None) -> BusinessRuleViolation:
+    message = "The claim amount exceeds the policy sum insured."  # BR-05
+    if sum_insured is None:
+        return _amount_error("claim_exceeds_sum_insured", message)
+    return _amount_error("claim_exceeds_sum_insured", message, sum_insured=f"{sum_insured:.2f}")
+
+
+def claim_exceeds_available_cover(available: Decimal) -> BusinessRuleViolation:
+    """CLM-BR-38."""
+    return _amount_error(
+        "claim_exceeds_available_cover",
+        f"You can claim up to \u20b9{_inr(available)} on this policy.",
+        available_cover=f"{available:.2f}",
+    )
 
 
 def incident_date_in_future() -> BusinessRuleViolation:
@@ -101,3 +165,12 @@ def rejection_reason_required() -> BusinessRuleViolation:
 
 def settlement_reference_required() -> BusinessRuleViolation:
     return _rule("settlement_reference_required", "A settlement reference is required to close an approved claim.")
+
+
+class KycRequired(Forbidden):
+    """CLM-BR-37."""
+
+    error_type = "kyc_required"
+
+    def __init__(self) -> None:
+        super().__init__("Complete your KYC before making a claim.")

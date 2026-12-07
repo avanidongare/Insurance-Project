@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SureClaim Platform Overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<style>
+/* VOICE work: a technical explainer shown to colleagues in a presentation
+   IDEA a claims file moving along a route: one bold line through the stations a claim passes
+   PICTURE the claim journey route with a token travelling it; then architecture and lifecycle diagrams
+   COLOUR white / ink #101418, slate, warm yellow #ffd84a only for the token and the key figure; night #101418
+   TYPE Manrope 800 titles + Manrope text
+   LAYOUT title and key figures across the top, the route full width beneath; at phone width the route turns vertical */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--slate:light-dark(#55606c,#a3adb8);--line:light-dark(#d9dee3,#2b333b);--panel:light-dark(#f3f5f7,#182028);--y:#ffd84a}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:800;text-wrap:balance;max-width:20ch}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;font-weight:800;text-wrap:balance}
+h3{font-size:17px;margin:0;line-height:1.25}
+p{margin:0 0 12px}
+.lede{font-size:18px;max-width:62ch;color:var(--slate)}
+.lede b{color:var(--ink)}
+.top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:32px;align-items:end}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;background:var(--line);border:1px solid var(--line)}
+.figs div{background:var(--bg);padding:14px 16px}
+.figs b{display:block;font-size:clamp(28px,3vw,38px);line-height:1.05;font-weight:800;white-space:nowrap}
+.figs span{font-size:14px;color:var(--slate)}
+.figs .key{background:var(--y);color:#101418}
+.figs .key span{color:#101418}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg);position:relative;z-index:2}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;padding:10px 12px;border-radius:8px}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:2px solid var(--ink);outline-offset:-2px}
+@media(min-width:900px){nav.scroll{position:sticky;top:0}}
+.route{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:16px;margin-top:34px}
+.route::before{content:"";position:absolute;left:9px;right:9px;top:22px;height:4px;background:var(--ink);border-radius:2px}
+.dot{width:22px;height:22px;border-radius:50%;background:var(--bg);border:4px solid var(--ink);margin:13px 0 16px;position:relative}
+.token{position:absolute;top:11px;left:0;width:26px;height:26px;border-radius:50%;background:var(--y);border:4px solid #101418;box-shadow:0 0 0 4px var(--bg);animation:ride 16s ease-in-out infinite;z-index:1}
+@keyframes ride{0%{left:0}100%{left:calc(100% - 26px)}}
+@keyframes rideV{0%{top:0}100%{top:calc(100% - 26px)}}
+.stop .who{font-size:13px;color:var(--slate);font-weight:600;margin:3px 0 8px}
+.stop p{font-size:14.5px;line-height:1.45;margin:0 0 8px}
+.ai{display:inline-block;font-size:13px;font-weight:700;border:1.5px solid var(--ink);border-radius:99px;padding:2px 10px;margin:0 4px 6px 0;white-space:nowrap}
+.ai.rules{border-style:dashed;font-weight:600;color:var(--slate)}
+@media(max-width:1000px){
+.route{grid-template-columns:minmax(0,1fr);padding-left:44px;gap:18px}
+.route::before{left:9px;right:auto;top:6px;bottom:6px;width:4px;height:auto}
+.dot{position:absolute;left:-44px;top:0;margin:0}
+.token{left:-2px;top:0;animation-name:rideV}
+}
+@media(prefers-reduced-motion:reduce){.token{animation:none}}
+.alt{background:var(--panel)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:40px;align-items:start}
+.diagram{overflow-x:auto;margin:0}
+.diagram svg{display:block;width:100%;min-width:680px;height:auto;color:var(--ink);font-family:Manrope,system-ui,sans-serif}
+.diagram figcaption{font-size:14px;color:var(--slate);margin-top:10px}
+.note{font-size:14px;color:var(--slate)}
+ul.plain{margin:0;padding-left:20px}
+ul.plain li{margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;color:var(--slate);font-weight:700;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:10px 10px 10px 0;vertical-align:top}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+td b{font-weight:700}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:22px}
+.grid3 div{border-top:2px solid var(--ink);padding-top:12px}
+.grid3 p{font-size:15px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;font-size:14px;margin:0 0 12px}
+code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+footer{font-size:14px;color:var(--slate)}
+.out{display:inline-block;font-weight:800;font-size:14px;padding:2px 10px;border-radius:6px;border:2px solid var(--ink);white-space:nowrap}
+.out.ok{background:var(--ink);color:var(--bg)}
+.out.hold{background:var(--y);color:#101418;border-color:#101418}
+.out.no{border-style:dashed}
+td .sub{display:block;font-size:13px;color:var(--slate)}
+@media(max-width:900px){.top,.two{grid-template-columns:minmax(0,1fr)}.grid3{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);font-weight:700;color:var(--slate)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap">
+  <div class="top">
+   <div>
+    <h1>How SureClaim handles a motor insurance claim</h1>
+    <p class="lede">Six small services take a claim from sign-up to settlement. <b>AI agents read every claim first and recommend; an adjuster always makes the decision.</b> If the AI fails, the built-in rules answer instead, so no claim gets stuck.</p>
+   </div>
+   <div class="figs" aria-label="Key figures">
+    <div><b>6</b><span>services, each with its own database</span></div>
+    <div class="key"><b>4 of 5</b><span>AI agents on GPT-4o (fraud uses rules)</span></div>
+    <div><b>13</b><span>event types connecting the services</span></div>
+    <div><b>586</b><span>automated tests passing</span></div>
+   </div>
+  </div>
+
+  <div class="route" id="journey" role="list" aria-label="The claim journey, in seven stations">
+   <div class="token" aria-hidden="true"></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Register</h3><div class="who">customer-service</div><p>Customer signs up and logs in; every later call carries their token.</p></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Buy a policy</h3><div class="who">policy-service</div><p>Quote for the vehicle and its insured value (IDV), then an ACTIVE policy.</p></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Submit a claim</h3><div class="who">claim-service</div><p>Policy checked, hard rules applied, claim saved as SUBMITTED.</p><span class="ai">AI classification</span><span class="ai">AI coverage (RAG)</span></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Triage</h3><div class="who">fraud · document · notification</div><p>One event fans out: fraud score, document checklist, acknowledgement.</p><span class="ai rules">Fraud scoring: rules</span></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Documents</h3><div class="who">document-service</div><p>FIR, licence, accident and medical reports uploaded and checked.</p><span class="ai">AI document validation</span></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Review</h3><div class="who">adjuster</div><p>Claim moves to IN_REVIEW; the adjuster asks for a recommendation.</p><span class="ai">AI decision</span></div>
+   <div class="stop" role="listitem"><div class="dot"></div><h3>Decide and close</h3><div class="who">adjuster · claim-service</div><p>Approve or reject, settle, close. The customer is told at every step.</p></div>
+  </div>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#architecture">Architecture</a><a href="#example">Example claim</a><a href="#scenarios">Test scenarios</a><a href="#ai">AI agents</a><a href="#lifecycle">Claim lifecycle</a><a href="#events">Events</a><a href="#run">Run it</a>
+</nav>
+
+<section class="band" id="architecture">
+ <div class="wrap two">
+  <div>
+   <h2>The UI calls the services; the services talk through events</h2>
+   <p>The browser only talks to the web UI, which forwards each <code>/api/v1</code> call to the service that owns it. Internal endpoints are never reachable from the browser.</p>
+   <p>Claims calls two services directly when it needs an answer at once: policy, to check the policy on submission, and customer, to gather customer facts for the decision.</p>
+   <p>Everything else travels as events. An event is saved in the same database transaction as the change that caused it, so none is lost, and every consumer skips events it has already handled.</p>
+   <p class="note">Production: one container per service with RabbitMQ. Locally, <code>run_local.py</code> runs all six in one process with an in-memory bus wired the same way.</p>
+  </div>
+  <figure class="diagram">
+   <svg viewBox="0 0 840 450" role="img" aria-label="Web UI forwards calls to six services; services exchange events over the event bus; claims and documents call GPT-4o in Azure OpenAI.">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+    <rect x="20" y="16" width="800" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="40" y="47" font-size="15" font-weight="800" fill="currentColor">Web UI :3000</text>
+    <text x="160" y="47" font-size="13" fill="currentColor">forwards each /api/v1 call with the signed-in user's token</text>
+    <g id="cards" fill="none" stroke="currentColor" stroke-width="2">
+     <rect x="20" y="118" width="110" height="96" rx="8"/><rect x="170" y="118" width="110" height="96" rx="8" stroke-width="3.5"/><rect x="320" y="118" width="110" height="96" rx="8"/>
+     <rect x="450" y="118" width="110" height="96" rx="8" stroke-width="3.5"/><rect x="580" y="118" width="110" height="96" rx="8"/><rect x="710" y="118" width="110" height="96" rx="8"/>
+    </g>
+    <g fill="currentColor" font-size="12">
+     <text x="32" y="146" font-size="15" font-weight="800">Policy</text><text x="32" y="166">:8002</text><text x="32" y="196">quotes · wording</text>
+     <text x="182" y="146" font-size="15" font-weight="800">Claims</text><text x="182" y="166">:8003</text><text x="182" y="196">3 AI agents</text>
+     <text x="332" y="146" font-size="15" font-weight="800">Customer</text><text x="332" y="166">:8001</text><text x="332" y="196">accounts · login</text>
+     <text x="462" y="146" font-size="15" font-weight="800">Documents</text><text x="462" y="166">:8004</text><text x="462" y="196">AI validation</text>
+     <text x="592" y="146" font-size="15" font-weight="800">Fraud</text><text x="592" y="166">:8005</text><text x="592" y="196">rules scoring</text>
+     <text x="722" y="146" font-size="14" font-weight="800">Notification</text><text x="722" y="166">:8006</text><text x="722" y="196">email · SMS</text>
+    </g>
+    <g stroke="currentColor" stroke-width="2" marker-end="url(#ar)">
+     <line x1="100" y1="68" x2="100" y2="116"/><line x1="250" y1="68" x2="250" y2="116"/><line x1="400" y1="68" x2="400" y2="116"/>
+     <line x1="530" y1="68" x2="530" y2="116"/><line x1="660" y1="68" x2="660" y2="116"/><line x1="790" y1="68" x2="790" y2="116"/>
+     <line x1="170" y1="160" x2="132" y2="160"/><line x1="280" y1="160" x2="318" y2="160"/>
+    </g>
+    <g fill="currentColor" font-size="11" font-weight="700" text-anchor="middle"><text x="150" y="152">HTTP</text><text x="300" y="152">HTTP</text></g>
+    <rect x="20" y="270" width="800" height="44" rx="8" fill="currentColor" fill-opacity=".09" stroke="currentColor" stroke-width="2"/>
+    <text x="36" y="297" font-size="14" font-weight="800" fill="currentColor">Event bus</text>
+    <text x="290" y="297" font-size="12" fill="currentColor">RabbitMQ · outbox · idempotent</text>
+    <g stroke="currentColor" stroke-width="2" marker-start="url(#ar)" marker-end="url(#ar)">
+     <line x1="45" y1="218" x2="45" y2="266"/><line x1="195" y1="218" x2="195" y2="266"/><line x1="345" y1="218" x2="345" y2="266"/>
+     <line x1="475" y1="218" x2="475" y2="266"/><line x1="605" y1="218" x2="605" y2="266"/><line x1="735" y1="218" x2="735" y2="266"/>
+    </g>
+    <g stroke="#e0a800" stroke-width="3" marker-end="url(#ar)" color="#e0a800"><line x1="250" y1="214" x2="250" y2="376"/><line x1="530" y1="214" x2="530" y2="376"/></g>
+    <g fill="currentColor" font-size="12" font-weight="700"><text x="258" y="350">LLM call</text><text x="538" y="350">LLM call</text></g>
+    <rect x="170" y="380" width="520" height="56" rx="8" fill="#ffd84a" stroke="#101418" stroke-width="2"/>
+    <text x="430" y="403" font-size="14" font-weight="800" fill="#101418" text-anchor="middle">Azure OpenAI · GPT-4o in Microsoft Foundry</text>
+    <text x="430" y="424" font-size="12" fill="#101418" text-anchor="middle">classification · coverage RAG · decision · document validation</text>
+   </svg>
+   <figcaption>Each service owns its data. Claims and Documents call GPT-4o; every agent falls back to built-in rules if the call fails.</figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="band alt" id="example">
+ <div class="wrap">
+  <h2>One claim, end to end: a stolen scooter</h2>
+  <p class="lede">A test claim pushed through the running platform on 3 December 2026, with the real answers each agent gave.</p>
+  <table class="stack">
+   <thead><tr><th>Step</th><th>What the system did</th><th>Result</th></tr></thead>
+   <tbody>
+    <tr><td><b>Register</b></td><td>Test customer signed up and logged in.</td><td>Account and login token</td></tr>
+    <tr><td><b>Buy a policy</b></td><td>Comprehensive quote for a Honda Activa two-wheeler, IDV ₹80,000, then purchase.</td><td>Policy ACTIVE</td></tr>
+    <tr><td><b>Submit</b></td><td>"Someone drove off with my scooter while I was inside the shop buying groceries." Amount <span class="n">₹45,000</span>, no FIR number yet. Claims checked the policy and the hard rules.</td><td>SUBMITTED, <code>CLM-2026-80047F08</code></td></tr>
+    <tr><td><b>Classification</b></td><td>GPT-4o read the description, amount and policy type.</td><td>THEFT · HIGH · FIR recommended · confidence 0.95</td></tr>
+    <tr><td><b>Coverage (RAG)</b></td><td>Relevant clauses retrieved from the policy wording (OD-3, TP-2); GPT-4o judged cover and cited them.</td><td>LIKELY_COVERED under OD-3 "Theft, burglary and housebreaking"</td></tr>
+    <tr><td><b>Fraud</b></td><td>Rules scored the facts from the <code>claim.submitted</code> event.</td><td>Score 25, LOW, flag EARLY_CLAIM (policy bought the same day); no manual review</td></tr>
+    <tr><td><b>Documents</b></td><td>FIR PDF uploaded; GPT-4o read it and checked it against the claim.</td><td>VALID: FIR number, police station and date read; claim marks FIR received</td></tr>
+    <tr><td><b>Decision</b></td><td>Adjuster moved the claim to IN_REVIEW and asked for a recommendation.</td><td>ACCEPT, 0.95: low fraud risk, coverage confirmed, clean claim history</td></tr>
+    <tr><td><b>Adjuster</b></td><td>Approves or rejects. The system records whether they agreed with the AI.</td><td>Left open in the test</td></tr>
+   </tbody>
+  </table>
+  <p class="note" style="margin-top:12px">Test data only. Worth noting: the decision did not mention the EARLY_CLAIM flag, which an adjuster would want to see.</p>
+ </div>
+</section>
+
+<section class="band" id="scenarios">
+ <div class="wrap">
+  <h2>Four test claims, four different outcomes</h2>
+  <p class="lede">Each scenario was run through the running platform on 3 December 2026 with its own test customer, policy and test document. Every AI step was answered by GPT-4o with no fallback; in every case the adjuster's action matched the AI's recommendation.</p>
+  <table class="stack">
+   <thead><tr><th>Scenario</th><th>Document check</th><th>Fraud</th><th>Coverage</th><th>AI recommends</th><th>Outcome</th></tr></thead>
+   <tbody>
+    <tr><td><b>Approved</b><span class="sub">Car hit a pillar, ₹35,000 · <code>CLM-2026-A76E9F5D</code></span></td><td>Accident report VALID</td><td>25, LOW</td><td>Likely covered</td><td>ACCEPT 0.95</td><td><span class="out ok">APPROVED</span></td></tr>
+    <tr><td><b>Sent to a person</b><span class="sub">Car stolen, ₹3,50,000 · <code>CLM-2026-06454DD5</code></span></td><td>FIR VALID</td><td>25, LOW; review required above ₹1,00,000</td><td>Likely covered</td><td>REFER 0.90, fraud review pending<span class="sub">Approval refused until review; after CLEARED: ACCEPT 0.95</span></td><td><span class="out hold">REVIEWED</span> <span class="out ok">APPROVED</span></td></tr>
+    <tr><td><b>Fails the check</b><span class="sub">Motorcycle stolen, ₹75,000 · <code>CLM-2026-2F757B84</code></span></td><td>FIR INVALID: dated before the incident</td><td>25, LOW</td><td>Likely covered</td><td>REFER 0.95, FIR invalid</td><td><span class="out no">BLOCKED</span><span class="sub">"A valid FIR document is required"</span></td></tr>
+    <tr><td><b>Rejected</b><span class="sub">Drink-driving collision, ₹40,000 · <code>CLM-2026-06E1B773</code></span></td><td>Accident report VALID</td><td>35, LOW</td><td>Not covered: EX-1 driving under the influence</td><td>REJECT 1.0</td><td><span class="out">REJECTED</span></td></tr>
+   </tbody>
+  </table>
+  <p class="note" style="margin-top:12px">Test data only. The four PDFs and the claim details to enter are in <code>test-documents/</code>; regenerate them on the day you test. In the failed case GPT-4o caught the wrong date but not the wrong registration on the FIR; the date alone blocked approval.</p>
+ </div>
+</section>
+
+<section class="band alt" id="ai">
+ <div class="wrap two">
+  <div>
+   <h2>Five agents advise; people decide</h2>
+   <ul class="plain">
+    <li><b>Advice only.</b> No agent changes a claim's status or overrides a hard rule.</li>
+    <li><b>Always a fallback.</b> A timeout, refusal, broken answer or Azure content-filter block is answered by the rules instead.</li>
+    <li><b>Safety checks on facts.</b> A recommendation resting on a fact that isn't true is corrected and the correction recorded. Fact-based fraud flags always come from the data, never the model.</li>
+    <li><b>No personal data to the model.</b> Names, emails and phone numbers stay out; customer and document text is marked as untrusted.</li>
+    <li><b>Staff only and traceable.</b> Customers never see scores or explanations; every call records backend, prompt version and cost.</li>
+   </ul>
+  </div>
+  <div>
+   <table class="stack">
+    <thead><tr><th>Agent</th><th>Runs</th><th>Backend</th><th>Test score</th></tr></thead>
+    <tbody>
+     <tr><td><b>Classification</b></td><td>Claims, on submission</td><td>GPT-4o</td><td class="n">26/26 category</td></tr>
+     <tr><td><b>Coverage (RAG)</b></td><td>Claims, on submission or staff re-run</td><td>GPT-4o</td><td class="n">24/25</td></tr>
+     <tr><td><b>Document validation</b></td><td>Documents, on upload</td><td>GPT-4o</td><td class="n">29/30</td></tr>
+     <tr><td><b>Fraud detection</b></td><td>Fraud, on claim submitted</td><td>Rules</td><td class="n">18/20 (GPT-4o 16/20)</td></tr>
+     <tr><td><b>Claim decision</b></td><td>Claims, when an adjuster asks</td><td>GPT-4o</td><td class="n">29/29</td></tr>
+    </tbody>
+   </table>
+   <p class="note" style="margin-top:12px">Fraud stays on rules because GPT-4o scored below them and below the 0.85 accuracy gate. GPT-4o costs about $2–4 per 1,000 calls and answers in about 2 seconds.</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="lifecycle">
+ <div class="wrap">
+  <h2>A claim can be approved only once its guards pass</h2>
+  <figure class="diagram">
+   <svg viewBox="0 0 840 240" role="img" aria-label="Claim states: SUBMITTED to IN_REVIEW, then APPROVED or REJECTED, then CLOSED.">
+    <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+    <g fill="none" stroke="currentColor" stroke-width="2">
+     <rect x="10" y="95" width="130" height="50" rx="8"/><rect x="250" y="95" width="130" height="50" rx="8"/>
+     <rect x="500" y="20" width="130" height="50" rx="8" stroke-width="3.5"/><rect x="500" y="170" width="130" height="50" rx="8"/><rect x="700" y="95" width="130" height="50" rx="8"/>
+    </g>
+    <g fill="currentColor" font-size="14" font-weight="800" text-anchor="middle">
+     <text x="75" y="125">SUBMITTED</text><text x="315" y="125">IN_REVIEW</text><text x="565" y="50">APPROVED</text><text x="565" y="200">REJECTED</text><text x="765" y="125">CLOSED</text>
+    </g>
+    <g stroke="currentColor" stroke-width="2" marker-end="url(#ar2)">
+     <line x1="140" y1="120" x2="247" y2="120"/><line x1="380" y1="108" x2="497" y2="52"/><line x1="380" y1="132" x2="497" y2="188"/>
+     <line x1="630" y1="52" x2="697" y2="108"/><line x1="630" y1="188" x2="697" y2="132"/>
+    </g>
+    <g fill="currentColor" font-size="12">
+     <text x="195" y="110" text-anchor="middle">adjuster picks up</text>
+     <text x="490" y="36" text-anchor="end">FIR + fraud guards</text>
+     <text x="490" y="226" text-anchor="end">reason required</text>
+     <text x="702" y="82">settlement ref</text>
+     <text x="702" y="168">nothing extra</text>
+    </g>
+   </svg>
+   <figcaption>Every change of status is written to the claim's timeline and sent to the customer as <code>claim.status_changed</code>.</figcaption>
+  </figure>
+  <div class="grid3">
+   <div><h3>Hard rules at submission</h3><p>The policy must be active and belong to the customer; the amount must be within the IDV; above ₹50,000 an FIR number is required. Late reporting is flagged.</p></div>
+   <div><h3>Approval guards</h3><p>FIR document received if required; fraud assessment arrived; any required fraud review CLEARED; no review ever confirmed fraud.</p></div>
+   <div><h3>Fraud review</h3><p>Needed when the score is 70 or more, or the amount is above ₹1,00,000. A new duplicate document re-scores the claim and can reopen the review.</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="events">
+ <div class="wrap">
+  <h2>Thirteen events keep the services in step</h2>
+  <p class="lede">The one that drives the most work is <code>claim.submitted</code>: fraud scores it, documents opens a checklist, and the customer gets an acknowledgement.</p>
+  <details>
+   <summary>Full event list</summary>
+   <table class="stack">
+    <thead><tr><th>Event</th><th>From</th><th>Consumed by</th></tr></thead>
+    <tbody>
+     <tr><td><code>customer.registered</code> · <code>updated</code></td><td>customer</td><td>notification</td></tr>
+     <tr><td><code>customer.deactivated</code></td><td>customer</td><td>policy, notification</td></tr>
+     <tr><td><code>policy.purchased</code> · <code>renewed</code> · <code>expired</code></td><td>policy</td><td>notification</td></tr>
+     <tr><td><code>policy.cancelled</code></td><td>policy</td><td>claim, notification</td></tr>
+     <tr><td><code>claim.submitted</code></td><td>claim</td><td>fraud, document, notification</td></tr>
+     <tr><td><code>claim.status_changed</code></td><td>claim</td><td>document, notification</td></tr>
+     <tr><td><code>document.uploaded</code></td><td>document</td><td>fraud (re-score on duplicates)</td></tr>
+     <tr><td><code>document.validated</code></td><td>document</td><td>claim (FIR guard, facts for the decision)</td></tr>
+     <tr><td><code>fraud.assessed</code></td><td>fraud</td><td>claim</td></tr>
+     <tr><td><code>fraud.review_completed</code></td><td>fraud</td><td>claim, notification</td></tr>
+    </tbody>
+   </table>
+  </details>
+ </div>
+</section>
+
+<section class="band" id="run">
+ <div class="wrap two">
+  <div>
+   <h2>Running it</h2>
+   <p>Each agent can be switched between GPT-4o and rules in <code>.env</code> without code changes. A failed quality gate blocks a release.</p>
+   <p class="note">Quality gates: linting, unit, integration and end-to-end tests, AI evaluations against a saved baseline, and security checks.</p>
+  </div>
+  <div>
+<pre><code># local: all six services, then the web UI on :3000
+python scripts/run_local.py
+python web/server.py
+
+# production-like: containers + RabbitMQ
+docker compose up
+
+# AI settings in .env
+AI_BACKEND=llm
+AI_PROVIDER=azure_openai
+AI_MODEL=gpt-4o
+FRAUD_AI_BACKEND=rules
+
+# before release
+python scripts/run_quality_gates.py</code></pre>
+  </div>
+ </div>
+</section>
+
+<footer class="band"><div class="wrap">SureClaim motor insurance claims platform · overview as of 3 December 2026</div></footer>
+</body>
+</html>

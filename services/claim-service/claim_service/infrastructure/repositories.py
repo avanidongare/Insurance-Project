@@ -4,25 +4,34 @@ from __future__ import annotations  # a method named `list` shadows the builtin 
 
 import json
 from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from claim_service.domain.entities import (
     OPEN_STATUSES,
     CitedClause,
     Claim,
+    ClaimHistorySummary,
     ClaimStatus,
     Classification,
     CoverageAssessment,
     CoverageVerdict,
+    DecisionOutcome,
+    DecisionReason,
+    DecisionRecommendation,
+    DecisionRecord,
+    DocumentFact,
     FraudReviewOutcome,
     HistoryEntry,
 )
 from claim_service.infrastructure.orm import (
+    ClaimDocumentRow,
     ClaimHistoryRow,
     ClaimRow,
     CoverageAssessmentRow,
+    DecisionRecommendationRow,
     OutboxEventRow,
     ProcessedEventRow,
 )
@@ -32,7 +41,8 @@ _SCALAR_FIELDS = (
     "claim_number", "customer_id", "policy_id", "policy_number", "policy_type", "policy_start_date",
     "policy_end_date", "sum_insured", "vehicle_registration", "incident_date", "incident_time",
     "incident_location", "description",
-    "claim_amount", "approved_amount", "fir_number", "has_witness", "reported_date", "late_reported",
+    "claim_amount", "approved_amount", "fir_number", "has_witness", "injury_involved", "reported_date",
+    "late_reported",
     "prior_claims_12m", "fir_required", "fir_document_received", "fraud_review_required", "fraud_risk_score",
     "fraud_risk_level", "fraud_assessed_at", "fraud_assessment_version", "fraud_reviewed_version",
     "fraud_confirmed", "policy_cancelled", "adjuster_id", "rejection_reason",
@@ -142,6 +152,30 @@ class SqlClaimRepository:
         )
         return [_to_entity(r) for r in rows], total
 
+    def cover_totals(self, policy_id: str, term_start: date, term_end: date) -> tuple[Decimal, Decimal]:
+        """CLM-BR-38: approved = APPROVED + approved-then-CLOSED; pending = SUBMITTED + IN_REVIEW."""
+        approved_states = (ClaimStatus.APPROVED.value, ClaimStatus.CLOSED.value)
+        pending_states = (ClaimStatus.SUBMITTED.value, ClaimStatus.IN_REVIEW.value)
+        approved, pending = self._s.execute(
+            select(
+                func.sum(
+                    case(
+                        (
+                            ClaimRow.status.in_(approved_states) & ClaimRow.approved_amount.is_not(None),
+                            ClaimRow.approved_amount,
+                        ),
+                        else_=0,
+                    )
+                ),
+                func.sum(case((ClaimRow.status.in_(pending_states), ClaimRow.claim_amount), else_=0)),
+            ).where(
+                ClaimRow.policy_id == policy_id,
+                ClaimRow.incident_date >= term_start,
+                ClaimRow.incident_date <= term_end,
+            )
+        ).one()
+        return _money(approved), _money(pending)
+
     def exists_non_rejected(self, policy_id: str, incident_date: date) -> bool:
         return (
             self._s.scalar(
@@ -175,6 +209,18 @@ class SqlClaimRepository:
         )
         return [_to_entity(r) for r in rows]
 
+    def history_summary(self, customer_id: str, *, exclude_claim_id: str, since: datetime) -> ClaimHistorySummary:
+        """CLM-BR-31 input 4. A claim counts as rejected once it has a rejection reason (also after CLOSED)."""
+        row = self._s.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(case((ClaimRow.created_at >= since, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((ClaimRow.rejection_reason.is_not(None), 1), else_=0)), 0),
+                func.coalesce(func.sum(case((ClaimRow.fraud_confirmed.is_(True), 1), else_=0)), 0),
+            ).where(ClaimRow.customer_id == customer_id, ClaimRow.id != exclude_claim_id)
+        ).one()
+        return ClaimHistorySummary(total=row[0], last_12_months=row[1], rejected=row[2], confirmed_fraud=row[3])
+
     def history(self, claim_id: str) -> list[HistoryEntry]:
         rows = self._s.scalars(
             select(ClaimHistoryRow).where(ClaimHistoryRow.claim_id == claim_id).order_by(ClaimHistoryRow.id)
@@ -190,6 +236,90 @@ class SqlClaimRepository:
             )
             for r in rows
         ]
+
+
+class SqlDocumentFactRepository:
+    """CLM-BR-30: one row per document; a later document.validated replaces it."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def upsert(self, fact: DocumentFact) -> None:
+        self._s.merge(
+            ClaimDocumentRow(
+                document_id=fact.document_id,
+                claim_id=fact.claim_id,
+                doc_type=fact.doc_type,
+                is_valid=fact.is_valid,
+                issues=json.dumps(list(fact.issues)),
+                validated_at=fact.validated_at,
+            )
+        )
+
+    def list_for_claim(self, claim_id: str) -> list[DocumentFact]:
+        rows = self._s.scalars(
+            select(ClaimDocumentRow)
+            .where(ClaimDocumentRow.claim_id == claim_id)
+            .order_by(ClaimDocumentRow.validated_at, ClaimDocumentRow.document_id)
+        )
+        return [
+            DocumentFact(r.document_id, r.claim_id, r.doc_type, r.is_valid, tuple(json.loads(r.issues)), r.validated_at)
+            for r in rows
+        ]
+
+
+class SqlDecisionRepository:
+    """CLM-BR-34: one recommendation per claim; a re-run replaces it."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def get(self, claim_id: str) -> DecisionRecord | None:
+        row = self._s.get(DecisionRecommendationRow, claim_id)
+        if row is None:
+            return None
+        outcome = DecisionOutcome(
+            recommendation=DecisionRecommendation(row.recommendation),
+            confidence=row.confidence,
+            reasons=tuple(DecisionReason(**r) for r in json.loads(row.reasons)),
+            missing_information=tuple(json.loads(row.missing_information)),
+            rationale=row.rationale,
+            ai_backend=row.ai_backend,
+            prompt_version=row.prompt_version,
+            guard_violations=tuple(json.loads(row.guard_violations)),
+        )
+        return DecisionRecord(
+            claim_id=row.claim_id,
+            outcome=outcome,
+            inputs=json.loads(row.inputs),
+            requested_by=row.requested_by,
+            recommended_at=row.recommended_at,
+            adjuster_decision=row.adjuster_decision,
+            adjuster_agreed=row.adjuster_agreed,
+            decided_at=row.decided_at,
+        )
+
+    def save(self, r: DecisionRecord) -> None:
+        o = r.outcome
+        self._s.merge(
+            DecisionRecommendationRow(
+                claim_id=r.claim_id,
+                recommendation=o.recommendation.value,
+                confidence=o.confidence,
+                reasons=json.dumps([{"code": x.code, "detail": x.detail} for x in o.reasons]),
+                missing_information=json.dumps(list(o.missing_information)),
+                rationale=o.rationale[:500],
+                inputs=json.dumps(r.inputs, default=str),
+                ai_backend=o.ai_backend[:16],
+                prompt_version=o.prompt_version[:64],
+                guard_violations=json.dumps(list(o.guard_violations)),
+                requested_by=r.requested_by,
+                recommended_at=r.recommended_at,
+                adjuster_decision=r.adjuster_decision,
+                adjuster_agreed=r.adjuster_agreed,
+                decided_at=r.decided_at,
+            )
+        )
 
 
 class SqlCoverageRepository:
@@ -261,4 +391,10 @@ class SqlUnitOfWork(SqlUnitOfWorkBase):
     def _bind(self, session: Session) -> None:
         self.claims = SqlClaimRepository(session)
         self.coverage = SqlCoverageRepository(session)
+        self.documents = SqlDocumentFactRepository(session)
+        self.decisions = SqlDecisionRepository(session)
         self.processed_events = SqlProcessedEventRepository(session)
+
+
+def _money(value: object) -> Decimal:
+    return Decimal(str(value or 0)).quantize(Decimal("0.01"))

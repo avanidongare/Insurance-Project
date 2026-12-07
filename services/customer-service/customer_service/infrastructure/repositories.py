@@ -2,13 +2,14 @@
 
 from __future__ import annotations  # a method named `list` shadows the builtin in class-level annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from customer_service.domain.entities import Account, AccountStatus, Address, CustomerProfile
 from customer_service.domain.errors import EmailAlreadyRegistered
-from customer_service.infrastructure.orm import AccountRow, CustomerProfileRow, OutboxEventRow
+from customer_service.domain.kyc import KycRecord, KycStatus
+from customer_service.infrastructure.orm import AccountRow, CustomerKycRow, CustomerProfileRow, OutboxEventRow
 from insurance_shared.errors import Conflict
 from insurance_shared.security.principal import Role
 from insurance_shared.uow import SqlUnitOfWorkBase
@@ -138,12 +139,66 @@ class SqlCustomerRepository:
         return [(_to_profile(p), _to_account(a)) for p, a in rows], total
 
 
+class SqlKycRepository:
+    """CUS-BR-21…24."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def get(self, customer_id: str) -> KycRecord | None:
+        row = self._s.get(CustomerKycRow, customer_id)
+        if row is None:
+            return None
+        return KycRecord(
+            customer_id=row.customer_id,
+            status=KycStatus(row.status),
+            pan_last4=row.pan_last4,
+            aadhaar_last4=row.aadhaar_last4,
+            pan_digest=row.pan_digest,
+            aadhaar_digest=row.aadhaar_digest,
+            failure_reasons=[r for r in (row.failure_reasons or "").split(",") if r],
+            failed_attempts=row.failed_attempts,
+            first_failed_at=row.first_failed_at,
+            verified_at=row.verified_at,
+            updated_at=row.updated_at,
+        )
+
+    def save(self, record: KycRecord) -> None:
+        values = {
+            "status": str(record.status),
+            "pan_last4": record.pan_last4,
+            "aadhaar_last4": record.aadhaar_last4,
+            "pan_digest": record.pan_digest,
+            "aadhaar_digest": record.aadhaar_digest,
+            "failure_reasons": ",".join(record.failure_reasons)[:200] or None,
+            "failed_attempts": record.failed_attempts,
+            "first_failed_at": record.first_failed_at,
+            "verified_at": record.verified_at,
+            "updated_at": record.updated_at,
+        }
+        row = self._s.get(CustomerKycRow, record.customer_id)
+        if row is None:
+            self._s.add(CustomerKycRow(customer_id=record.customer_id, **values))
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+
+    def verified_identity_exists(self, *, pan_digest: str, aadhaar_digest: str, exclude_customer_id: str) -> bool:
+        query = select(func.count()).where(
+            CustomerKycRow.status == str(KycStatus.VERIFIED),
+            CustomerKycRow.customer_id != exclude_customer_id,
+            or_(CustomerKycRow.pan_digest == pan_digest, CustomerKycRow.aadhaar_digest == aadhaar_digest),
+        )
+        return bool(self._s.scalar(query))
+
+
 class SqlUnitOfWork(SqlUnitOfWorkBase):
     outbox_model = OutboxEventRow
 
     def _bind(self, session: Session) -> None:
         self.accounts = SqlAccountRepository(session)
         self.customers = SqlCustomerRepository(session)
+        self.kyc = SqlKycRepository(session)
 
     def _translate_integrity_error(self, exc: IntegrityError) -> Exception | None:
         if "accounts.email" in str(exc.orig) or "ux_accounts_email" in str(exc.orig):

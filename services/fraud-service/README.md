@@ -43,6 +43,7 @@ PYTHONPATH=services/fraud-service uvicorn fraud_service.main:create_app --factor
 | `FRAUD_RISK_SCORE_THRESHOLD` | 70 | BR-04 |
 | `AI_BACKEND` | `rules` | `claude` needs `ANTHROPIC_API_KEY`; falls back to rules on failure |
 | `MESSAGING_BACKEND` / `RABBITMQ_URL` | `memory` | `rabbitmq` starts consumer + outbox relay |
+| `RATE_LIMIT_PER_MINUTE` / `AUTH_RATE_LIMIT_PER_MINUTE` / `AI_RATE_LIMIT_PER_MINUTE` / `MAX_REQUEST_BYTES` / `RATE_LIMIT_ENABLED` | 300 / 20 / 20 / 1 MiB / true | HTTP security guardrails (SEC-15) |
 
 ## Tests
 

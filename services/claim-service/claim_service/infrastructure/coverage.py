@@ -12,6 +12,7 @@ import httpx
 from claim_service.domain.entities import CitedClause, CoverageAssessment, CoverageVerdict
 from claim_service.domain.errors import CoverageCheckUnavailable
 from insurance_ai.coverage_check import CoverageCheckAgent, CoverageCheckInput, PolicyClause
+from insurance_ai.guardrails import AIAccessRecorder, ai_access_scope
 
 logger = logging.getLogger(__name__)
 EXCERPT_CHARS = 300
@@ -68,7 +69,15 @@ class HttpWordingRetriever:
 class RagCoverageChecker:
     """Implements the CoverageChecker port: retrieve top-k clauses, ask the agent, keep only grounded citations."""
 
-    def __init__(self, retriever: WordingRetriever, agent: CoverageCheckAgent, *, top_k: int = 6) -> None:
+    def __init__(
+        self,
+        retriever: WordingRetriever,
+        agent: CoverageCheckAgent,
+        *,
+        top_k: int = 6,
+        recorder: AIAccessRecorder | None = None,  # CLM-BR-40
+    ) -> None:
+        self._recorder = recorder
         self._retriever = retriever
         self._agent = agent
         self._top_k = top_k
@@ -84,15 +93,16 @@ class RagCoverageChecker:
         now: datetime,
     ) -> CoverageAssessment:
         wording = self._retriever.search(policy_type=policy_type, query=description, category=category, k=self._top_k)
-        response = self._agent.assess(
-            CoverageCheckInput(
-                description=description,
-                category=category,
-                policy_type=policy_type,
-                claim_amount=amount,
-                clauses=wording.clauses[:12],
+        with ai_access_scope(self._recorder, "claim", claim_id):
+            response = self._agent.assess(
+                CoverageCheckInput(
+                    description=description,
+                    category=category,
+                    policy_type=policy_type,
+                    claim_amount=amount,
+                    clauses=wording.clauses[:12],
+                )
             )
-        )
         out, meta = response.output, response.metadata
         logger.info(  # CLM-BR-26: usage only, never the description or clause text
             "coverage check completed",

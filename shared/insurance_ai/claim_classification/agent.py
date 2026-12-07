@@ -6,9 +6,11 @@ from pathlib import Path
 
 from insurance_ai.base import (
     AgentResponse,
-    ClaudeJSONClient,
+    JSONLLMClient,
     ResponseMetadata,
     cost_usd,
+    default_llm_client,
+    llm_backend_name,
     load_prompt,
     resolve_backend,
     timed,
@@ -167,15 +169,15 @@ def ungrounded_evidence(description: str, evidence: list[str]) -> list[str]:
 
 
 class ClaimClassificationAgent:
-    def __init__(self, backend: str | None = None, llm: ClaudeJSONClient | None = None) -> None:
+    def __init__(self, backend: str | None = None, llm: JSONLLMClient | None = None) -> None:
         self.backend = resolve_backend(backend)
         self.prompt = load_prompt(_DIR)
         self._llm = llm
         if self.backend == "claude" and self._llm is None:
-            self._llm = ClaudeJSONClient()
+            self._llm = default_llm_client()  # AI_PROVIDER / AI_MODEL (skill.md AI-PROV-01)
 
     def classify(self, data: ClaimClassificationInput) -> AgentResponse[ClaimClassification]:
-        meta = ResponseMetadata(COMPONENT, self.backend, self.prompt.version)
+        meta = ResponseMetadata(COMPONENT, llm_backend_name(self._llm, self.backend), self.prompt.version)
         if self.backend == "rules":
             output, meta.latency_ms = timed(lambda: self._classify_rules(data))
         else:

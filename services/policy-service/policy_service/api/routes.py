@@ -10,6 +10,8 @@ from insurance_shared.security.fastapi_auth import require_roles
 from insurance_shared.security.principal import Principal, Role
 from policy_service import SERVICE_NAME
 from policy_service.api.schemas import (
+    AssistantChatRequest,
+    AssistantChatResponse,
     CancelPolicyRequest,
     CreateQuoteRequest,
     ExpiryJobResponse,
@@ -24,6 +26,7 @@ from policy_service.api.schemas import (
     WordingSearchRequest,
     WordingSearchResponse,
 )
+from policy_service.application.assistant import AskCommand, PolicyAssistantService
 from policy_service.application.dto import CreateQuoteCommand, PurchaseCommand
 from policy_service.application.services import PolicyApplicationService
 from policy_service.application.wordings import WordingSearchService
@@ -42,7 +45,12 @@ def get_wording_service(request: Request) -> WordingSearchService:
     return request.app.state.wording_service
 
 
+def get_assistant_service(request: Request) -> PolicyAssistantService:
+    return request.app.state.assistant_service
+
+
 Service = Annotated[PolicyApplicationService, Depends(get_service)]
+Assistant = Annotated[PolicyAssistantService, Depends(get_assistant_service)]
 Wordings = Annotated[WordingSearchService, Depends(get_wording_service)]
 Customer = Annotated[Principal, Depends(require_roles(Role.CUSTOMER))]
 Reader = Annotated[Principal, Depends(require_roles(Role.CUSTOMER, Role.ADJUSTER, Role.ADMIN))]
@@ -52,6 +60,7 @@ SystemOrAdmin = Annotated[Principal, Depends(require_roles(Role.SYSTEM, Role.ADM
 
 quotes = APIRouter(prefix="/api/v1/quotes", tags=["quotes"])
 policies = APIRouter(prefix="/api/v1/policies", tags=["policies"])
+assistant = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 internal = APIRouter(prefix="/internal", tags=["internal"])
 health = APIRouter(tags=["health"])
 
@@ -139,6 +148,22 @@ def cancel_policy(
     policy_id: str, body: CancelPolicyRequest, principal: OwnerOrAdmin, service: Service
 ) -> PolicyResponse:
     return PolicyResponse.of(service.cancel(principal, policy_id, body.reason))
+
+
+@assistant.post(
+    "/chat",
+    response_model=AssistantChatResponse,
+    summary="Ask the policy assistant about the policy wording (RAG, POL-BR-30..34)",
+    responses=_problem(403, 404, 422, 503),
+)
+def assistant_chat(body: AssistantChatRequest, principal: Reader, service: Assistant) -> AssistantChatResponse:
+    cmd = AskCommand(
+        question=body.question,
+        policy_id=body.policy_id,
+        policy_type=body.policy_type.value if body.policy_type else None,
+        history=tuple(t.to_domain() for t in body.history),
+    )
+    return AssistantChatResponse.of(service.ask(principal, cmd))
 
 
 @internal.get(

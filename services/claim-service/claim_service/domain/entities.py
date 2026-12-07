@@ -88,6 +88,100 @@ class CoverageAssessment:
 
 
 @dataclass(frozen=True, slots=True)
+class DocumentFact:
+    """CLM-BR-30: a validation outcome from document-service — never the document's content."""
+
+    document_id: str
+    claim_id: str
+    doc_type: str
+    is_valid: bool
+    issues: tuple[str, ...]
+    validated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CustomerSnapshot:
+    """CLM-BR-31 input 1: account status and tenure only (customer-service CUS-BR-20)."""
+
+    customer_id: str
+    status: str
+    customer_since: date
+    kyc_status: str | None = None  # CLM-BR-37 (customer-service CUS-BR-25)
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimHistorySummary:
+    """CLM-BR-31 input 4: the customer's other claims."""
+
+    total: int
+    last_12_months: int
+    rejected: int
+    confirmed_fraud: int
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionFacts:
+    """Everything the Claim Decision Agent sees (CLM-BR-31). Built from data claim-service already owns, plus the
+    customer snapshot; carries no personal identifiers."""
+
+    claim: "Claim"
+    customer: CustomerSnapshot | None
+    documents: tuple[DocumentFact, ...]
+    history: ClaimHistorySummary
+    coverage: "CoverageAssessment | None"
+
+
+class DecisionRecommendation(StrEnum):
+    ACCEPT = "ACCEPT"
+    REJECT = "REJECT"
+    REFER = "REFER"
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionReason:
+    code: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionOutcome:
+    """What the agent returned (advisory, BR-13)."""
+
+    recommendation: DecisionRecommendation
+    confidence: float
+    reasons: tuple[DecisionReason, ...]
+    missing_information: tuple[str, ...]
+    rationale: str
+    ai_backend: str
+    prompt_version: str
+    guard_violations: tuple[str, ...]
+
+
+_AGREES_WITH = {DecisionRecommendation.ACCEPT: "APPROVED", DecisionRecommendation.REJECT: "REJECTED"}
+
+
+@dataclass(slots=True)
+class DecisionRecord:
+    """CLM-BR-34: the stored recommendation plus the adjuster's confirm/override."""
+
+    claim_id: str
+    outcome: DecisionOutcome
+    inputs: dict
+    requested_by: str
+    recommended_at: datetime
+    adjuster_decision: str | None = None
+    adjuster_agreed: bool | None = None
+    decided_at: datetime | None = None
+
+    def record_adjuster_decision(self, status: "ClaimStatus", at: datetime) -> None:
+        """ACCEPT↔APPROVED and REJECT↔REJECTED agree; after REFER there is nothing to agree with (null)."""
+        self.adjuster_decision = status.value
+        expected = _AGREES_WITH.get(self.outcome.recommendation)
+        self.adjuster_agreed = None if expected is None else expected == status.value
+        self.decided_at = at
+
+
+@dataclass(frozen=True, slots=True)
 class HistoryEntry:
     claim_id: str
     from_status: ClaimStatus | None
@@ -124,6 +218,7 @@ class Claim:
     created_at: datetime
     updated_at: datetime
     status: ClaimStatus = ClaimStatus.SUBMITTED
+    injury_involved: bool = False  # CLM-BR-29 (v1.7)
     classification: Classification | None = None
     approved_amount: Decimal | None = None
     fir_document_received: bool = False
@@ -191,14 +286,14 @@ class Claim:
             raise errors.fraud_assessment_pending()
         if self.fraud_confirmed:
             raise errors.fraud_confirmed()  # final, whatever came later (v1.2)
-        if self.fraud_review_required and not self._cleared_for_latest_assessment():  # BR-04
+        if self.fraud_review_required and not self.cleared_for_latest_assessment():  # BR-04
             raise errors.fraud_review_pending()
         amount = self.claim_amount if approved_amount is None else approved_amount
         if not Decimal("0") < amount <= self.claim_amount:
             raise errors.invalid_approved_amount()
         return amount
 
-    def _cleared_for_latest_assessment(self) -> bool:
+    def cleared_for_latest_assessment(self) -> bool:
         """v1.2: a CLEARED review only counts for the newest assessment version (new evidence needs a new review)."""
         latest = self.fraud_assessment_version or 1
         return (

@@ -23,3 +23,4 @@ U = unit, I = integration (TestClient + temp SQLite), E = cross-service (`tests/
 | 17 | Probes | I | AC-NOT-16 | `test_api_inbox.py::test_probes` |
 | 18 | Register → buy policy → submit claim → inbox | E | AC-NOT-15 | `tests/integration/test_notification_end_to_end.py` |
 | 19 | OpenAPI ⇔ api-spec.md | contract | AR-09 | `tests/api-contract/test_notification_contract.py` |
+| 20 | Reads audited; ADMIN-only access log | I | AC-NOT-17 | `test_access_audit.py` |

@@ -56,7 +56,9 @@ async def _domain_error(request: Request, exc: Exception) -> JSONResponse:
     level = logging.WARNING if exc.status_code < 500 else logging.ERROR
     logger.log(level, "domain error", extra={"error_type": exc.error_type, "status_code": exc.status_code})
     headers = {"WWW-Authenticate": "Bearer"} if isinstance(exc, Unauthorized) else None
-    return problem_response(request, exc.status_code, exc.error_type, exc.detail, title=exc.title, headers=headers)
+    return problem_response(
+        request, exc.status_code, exc.error_type, exc.detail, title=exc.title, errors=exc.errors, headers=headers
+    )
 
 
 async def _validation_error(request: Request, exc: Exception) -> JSONResponse:

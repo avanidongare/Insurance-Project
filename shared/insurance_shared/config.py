@@ -28,6 +28,13 @@ class BaseServiceSettings(BaseModel):
     events_exchange: str = "insurance.events"
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
 
+    # SEC-15 HTTP security guardrails
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=300, ge=1)
+    auth_rate_limit_per_minute: int = Field(default=20, ge=1)
+    ai_rate_limit_per_minute: int = Field(default=20, ge=1)
+    max_request_bytes: int = Field(default=1_048_576, ge=1024)
+
     @classmethod
     def from_env(cls, **overrides: Any) -> Self:
         values: dict[str, Any] = {}
@@ -45,4 +52,6 @@ class BaseServiceSettings(BaseModel):
             raise ValueError("JWT_SECRET must be at least 32 bytes")
         if self.env == "production" and self.jwt_secret == DEV_JWT_SECRET:
             raise ValueError("JWT_SECRET must be set explicitly in production")
+        if self.env == "production" and not self.rate_limit_enabled:
+            raise ValueError("RATE_LIMIT_ENABLED=false is not allowed in production (SEC-15)")
         return self

@@ -61,6 +61,13 @@ class DocumentLimitReached(BusinessRuleViolation):
         super().__init__(f"A claim can have at most {limit} documents.")
 
 
+class MedicalDocumentsNotApplicable(BusinessRuleViolation):
+    error_type = "medical_documents_not_applicable"
+
+    def __init__(self) -> None:
+        super().__init__("Medical documents can only be added to a claim that declares an injury.")
+
+
 class DocumentIntegrityError(DomainError):
     status_code = 500
     error_type = "document_integrity_error"

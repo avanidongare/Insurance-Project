@@ -18,3 +18,5 @@
 | AC-NOT-14 | **Given** any notification is created **Then** no log record contains the recipient's email address or the message body. | NOT-BR-13, SEC-06 |
 | AC-NOT-15 | **Given** customer-, policy- and claim-service wired to notification-service (in-memory broker) **When** a customer registers, buys a policy and submits a claim **Then** the customer's inbox shows welcome, policy and claim notifications. | FR-NOT-01, FR-NOT-02 |
 | AC-NOT-16 | `GET /health` → 200; `GET /ready` → 200 when the database is reachable. | NFR-05 |
+| AC-NOT-17 | **Given** a customer lists their notifications **When** the request completes **Then** an `access_audit_log` row records it; GET /access-log is ADMIN only. | NOT-BR-14, SEC-12 |
+| AC-NOT-18 | **Given** any `/api/v1` request **When** it completes **Then** it carries the SEC-15 headers and `Cache-Control: no-store`. | NOT-BR-15, SEC-15 |

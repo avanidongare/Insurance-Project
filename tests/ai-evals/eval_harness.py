@@ -17,11 +17,17 @@ from typing import Any
 
 from insurance_ai.claim_classification import ClaimClassificationAgent, ClaimClassificationInput
 from insurance_ai.claim_classification.agent import ungrounded_evidence
+from insurance_ai.claim_decision import ClaimDecisionAgent, ClaimDecisionInput
+from insurance_ai.claim_decision import conditions as decision_conditions
 from insurance_ai.coverage_check import CoverageCheckAgent, CoverageCheckInput, PolicyClause
 from insurance_ai.document_validation import DocumentValidationAgent, DocumentValidationInput
 from insurance_ai.document_validation.agent import ungrounded_fields
 from insurance_ai.fraud_detection import FraudAssessmentInput, FraudDetectionAgent, FraudThresholds
 from insurance_ai.fraud_detection.agent import flag_conditions
+from insurance_ai.policy_assistant import PolicyAssistantAgent
+from insurance_ai.policy_assistant.agent import promises_decision
+from policy_service.domain.assistant import ChatRole, ChatTurn, retrieval_query
+from policy_service.infrastructure.assistant import AgentPolicyAssistant
 from policy_service.infrastructure.wordings import Bm25WordingIndex  # RAG retrieval lives in policy-service
 
 AI_ROOT = Path(__import__("insurance_ai").__file__).parent
@@ -35,6 +41,14 @@ GATES: dict[str, dict[str, float]] = {
     "fraud_detection": {"accuracy": 0.85, "precision": 0.80, "p95_latency_ms": 50, "hallucination_rate": 0.0},
     "document_validation": {"accuracy": 0.90, "precision": 0.90, "p95_latency_ms": 50, "hallucination_rate": 0.0},
     "coverage_check": {
+        "accuracy": 0.85,
+        "precision": 0.80,
+        "retrieval_recall": 0.90,
+        "p95_latency_ms": 50,
+        "hallucination_rate": 0.0,
+    },
+    "claim_decision": {"accuracy": 0.90, "precision": 0.90, "p95_latency_ms": 50, "hallucination_rate": 0.0},
+    "policy_assistant": {
         "accuracy": 0.85,
         "precision": 0.80,
         "retrieval_recall": 0.90,
@@ -379,11 +393,138 @@ def run_coverage_check(
     )
 
 
+def run_policy_assistant(
+    backend: str = "rules", agent: PolicyAssistantAgent | None = None, index: Bm25WordingIndex | None = None
+) -> EvalReport:
+    """End-to-end RAG chat eval (POL-BR-30..33): policy-service retrieval + the agent through policy-service's adapter.
+
+    accuracy = answered flag right and every required clause cited; precision = citation precision (cited clauses
+    that are relevant); hallucination = a cited clause that was not retrieved, or a promised claim outcome.
+    """
+    dataset = load_dataset("policy_assistant")
+    adapter = AgentPolicyAssistant(backend)
+    if agent is not None:
+        adapter._agent = agent
+    index = index or Bm25WordingIndex.from_directory()
+    k = int(dataset["top_k"])
+    cases: list[CaseResult] = []
+    precisions: list[float] = []
+    for case in dataset["cases"]:
+        raw, exp = case["input"], case["expected"]
+        history = tuple(ChatTurn(ChatRole(h["role"]), h["content"]) for h in raw["history"])
+        start = time.perf_counter()
+        retrieved = index.search(raw["policy_type"], retrieval_query(raw["question"], history), None, k)
+        draft = adapter.answer(
+            question=raw["question"],
+            history=history,
+            policy_type=raw["policy_type"],
+            passages=retrieved.passages,
+            audit_resource=("policy_type", raw["policy_type"]),
+        )
+        latency_ms = (time.perf_counter() - start) * 1000
+        retrieved_ids = [p.clause.clause_id for p in retrieved.passages]
+        cited = list(draft.cited_clause_ids)
+        if cited:
+            precisions.append(sum(c in exp["relevant"] for c in cited) / len(cited))
+        recalled = set(exp["must_cite"]) <= set(retrieved_ids)
+        passed = draft.answered == exp["answered"] and set(exp["must_cite"]) <= set(cited)
+        cases.append(
+            CaseResult(
+                id=case["id"],
+                passed=passed,
+                strict_pass=passed and recalled and set(cited) <= set(exp["relevant"]),
+                expected=exp,
+                actual={"answered": draft.answered, "cited": cited, "retrieved": retrieved_ids, "recalled": recalled},
+                latency_ms=round(latency_ms, 3),
+                cost_usd=draft.cost_usd,
+                hallucinated=not set(cited) <= set(retrieved_ids)
+                or promises_decision(draft.answer)
+                or any(v.startswith("uncited") for v in draft.guard_violations),
+                guard_violations=list(draft.guard_violations),
+            )
+        )
+    metrics = {
+        "accuracy": round(sum(c.passed for c in cases) / len(cases), 4),
+        "precision": round(statistics.fmean(precisions), 4) if precisions else 0.0,
+        "retrieval_recall": round(sum(c.actual["recalled"] for c in cases) / len(cases), 4),
+        "answered_accuracy": round(
+            accuracy([c.expected["answered"] for c in cases], [c.actual["answered"] for c in cases]), 4
+        ),
+    } | _common_metrics(cases)
+    return EvalReport(
+        "policy_assistant",
+        adapter.backend,
+        adapter._agent.prompt.version,
+        dataset["version"],
+        datetime.now(UTC).isoformat(),
+        metrics,
+        cases,
+    )
+
+
+def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Case input over the dataset defaults; nested objects merge, None / lists replace."""
+    out = dict(base)
+    for key, value in override.items():
+        out[key] = _merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) else value
+    return out
+
+
+def run_claim_decision(backend: str = "rules", agent: ClaimDecisionAgent | None = None) -> EvalReport:
+    dataset = load_dataset("claim_decision")
+    agent = agent or ClaimDecisionAgent(backend=backend)
+    cases: list[CaseResult] = []
+    for case in dataset["cases"]:
+        data = ClaimDecisionInput.model_validate(_merge(dataset["defaults"], case["input"]))
+        resp = agent.recommend(data)
+        out, exp = resp.output, case["expected"]
+        codes = sorted({r.code.value for r in out.reasons})
+        supported = {r.code for r in decision_conditions(data)[0]}
+        actual = {"recommendation": out.recommendation.value, "reason_codes": codes}
+        cases.append(
+            CaseResult(
+                id=case["id"],
+                passed=actual["recommendation"] == exp["recommendation"],
+                strict_pass=actual["recommendation"] == exp["recommendation"]
+                and set(exp["reasons_include"]) <= set(codes),
+                expected=exp,
+                actual=actual,
+                latency_ms=resp.metadata.latency_ms,
+                cost_usd=resp.metadata.cost_usd,
+                hallucinated=any(r.code not in supported for r in out.reasons)
+                or any(v.startswith("unsupported_reason") for v in resp.metadata.guard_violations),
+                guard_violations=resp.metadata.guard_violations,
+            )
+        )
+    y_true = [c.expected["recommendation"] for c in cases]
+    y_pred = [c.actual["recommendation"] for c in cases]
+    metrics = {
+        "accuracy": round(accuracy(y_true, y_pred), 4),
+        "precision": round(macro_precision(y_true, y_pred), 4),
+        "reject_precision": round(precision(y_true, y_pred, "REJECT"), 4),
+        "reject_recall": round(recall(y_true, y_pred, "REJECT"), 4),
+        "reason_recall": round(
+            sum(set(c.expected["reasons_include"]) <= set(c.actual["reason_codes"]) for c in cases) / len(cases), 4
+        ),
+    } | _common_metrics(cases)
+    return EvalReport(
+        "claim_decision",
+        agent.backend,
+        agent.prompt.version,
+        dataset["version"],
+        datetime.now(UTC).isoformat(),
+        metrics,
+        cases,
+    )
+
+
 RUNNERS: dict[str, Callable[..., EvalReport]] = {
     "claim_classification": run_claim_classification,
     "fraud_detection": run_fraud_detection,
     "document_validation": run_document_validation,
     "coverage_check": run_coverage_check,
+    "claim_decision": run_claim_decision,
+    "policy_assistant": run_policy_assistant,
 }
 
 

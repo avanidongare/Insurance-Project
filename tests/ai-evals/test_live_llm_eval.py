@@ -1,6 +1,7 @@
-"""Live evaluation of the Claude backend. Costs money: runs only with AI_BACKEND=claude and an API key.
+"""Live evaluation of the LLM backend (skill.md AI-PROV-01). Costs money: runs only when an LLM is configured.
 
-AI_BACKEND=claude ANTHROPIC_API_KEY=... pytest tests/ai-evals/test_live_llm_eval.py -m llm
+AI_BACKEND=llm ANTHROPIC_API_KEY=... pytest tests/ai-evals/test_live_llm_eval.py -m llm
+AI_BACKEND=llm AI_PROVIDER=azure_openai AI_MODEL=gpt-4o AZURE_OPENAI_ENDPOINT=... AZURE_OPENAI_API_KEY=... pytest ...
 """
 
 import os
@@ -11,8 +12,9 @@ from eval_harness import GATES, RUNNERS, write_report
 pytestmark = [
     pytest.mark.llm,
     pytest.mark.skipif(
-        os.environ.get("AI_BACKEND") != "claude" or not os.environ.get("ANTHROPIC_API_KEY"),
-        reason="live LLM eval disabled (set AI_BACKEND=claude and ANTHROPIC_API_KEY)",
+        os.environ.get("AI_BACKEND") not in {"claude", "llm"}
+        or not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("AI_PROVIDER") in {"foundry", "azure_openai"}),
+        reason="live LLM eval disabled (set AI_BACKEND=llm and ANTHROPIC_API_KEY, or AI_PROVIDER + its credentials)",
     ),
 ]
 

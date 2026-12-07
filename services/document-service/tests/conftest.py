@@ -132,7 +132,9 @@ def known_claim(deliver) -> Callable[..., str]:  # type: ignore[no-untyped-def]
         customer_id: str = "cust-1",
         incident_date: str = "2026-09-12",
         vehicle_registration: str | None = "MH12AB1234",
+        injury_involved: bool | None = None,  # None: field absent, as in events from claim-service < v1.7
     ) -> str:
+        extra = {} if injury_involved is None else {"injury_involved": injury_involved}
         deliver(
             "claim.submitted",
             claim_id=claim_id,
@@ -140,6 +142,7 @@ def known_claim(deliver) -> Callable[..., str]:  # type: ignore[no-untyped-def]
             customer_id=customer_id,
             incident_date=incident_date,
             vehicle_registration=vehicle_registration,
+            **extra,
         )
         return claim_id
 

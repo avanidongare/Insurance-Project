@@ -7,6 +7,10 @@ email-validator==2.3.0
 SQLAlchemy==2.1.9
 PyJWT==2.15.1
 pika==1.5.0
+httpx==0.28.1  # POL-BR-27: KYC lookup in customer-service
 # POL-BR-25: wordings from Azure Blob Storage (imported only when WORDING_SOURCE=azure_blob)
 azure-storage-blob==12.31.1
 azure-identity==1.27.1
+# POL-BR-32: LLM backend of the policy assistant (imported only when ASSISTANT_AI_BACKEND / AI_BACKEND = llm)
+anthropic==2.16.0
+openai==3.62.2

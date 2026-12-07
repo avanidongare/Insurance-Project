@@ -21,7 +21,7 @@ content_text (extracted text / OCR — untrusted), incident_date, vehicle_regist
 | Field | Notes |
 |---|---|
 | `is_valid` | `true` iff `issues` is empty |
-| `detected_type` | `FIR`, `DRIVING_LICENCE`, `REGISTRATION_CERTIFICATE`, `REPAIR_ESTIMATE`, `INVOICE`, `PHOTO`, `OTHER`, or `null` when unreadable |
+| `detected_type` | `FIR`, `DRIVING_LICENCE`, `REGISTRATION_CERTIFICATE`, `REPAIR_ESTIMATE`, `INVOICE`, `ACCIDENT_REPORT`, `MEDICAL_REPORT`, `HOSPITAL_BILL`, `DISCHARGE_SUMMARY`, `PHOTO`, `OTHER`, or `null` when unreadable |
 | `extracted_fields` | e.g. `fir_number`, `police_station`, `fir_date`, `dl_number`, `valid_till`, `registration_number`, `total_amount` |
 | `issues[]` | `{code, message, field}` |
 
@@ -33,17 +33,24 @@ content_text (extracted text / OCR — untrusted), incident_date, vehicle_regist
 | `UNREADABLE` | non-photo document with no extractable text |
 | `TYPE_MISMATCH` | detected type ≠ declared type (PHOTO must be an image) |
 | `MISSING_REQUIRED_FIELD` | mandatory field for the type not found (one issue per field) |
-| `DATE_INCONSISTENT` | FIR dated before the incident |
+| `DATE_INCONSISTENT` | FIR / medical report / admission dated before the incident; accident report date ≠ incident date; discharge before admission |
 | `LICENCE_EXPIRED` | DL `valid_till` before the incident date |
-| `REGISTRATION_MISMATCH` | RC registration ≠ insured vehicle registration (normalised) |
+| `REGISTRATION_MISMATCH` | RC or accident-report registration ≠ insured vehicle registration (normalised) |
 
 Mandatory fields: FIR → `fir_number, police_station, fir_date`; DL → `dl_number, valid_till`;
-RC → `registration_number`; REPAIR_ESTIMATE → `total_amount`; INVOICE → `invoice_number, total_amount`.
+RC → `registration_number`; REPAIR_ESTIMATE → `total_amount`; INVOICE → `invoice_number, total_amount`;
+ACCIDENT_REPORT → `report_number, accident_date`; MEDICAL_REPORT → `hospital_name, report_date`;
+HOSPITAL_BILL → `bill_number, total_amount`; DISCHARGE_SUMMARY → `hospital_name, admission_date, discharge_date`
+(DOC-BR-17). Medical documents are accepted only on injury claims (DOC-BR-16); clinical details such as diagnoses
+are never extracted.
 
 ## Guardrails
 - **Hallucination check:** every extracted field value must appear verbatim (case-insensitive) in `content_text`;
   otherwise it is discarded and recorded in `guard_violations`. Cross-checks always run in code.
 - File-type and size checks are deterministic and run before any model call.
+- LLM output (`DocumentExtraction`, prompt v1.2.0) returns `extracted_fields` as a list of `{name, value}` with `name`
+  from a closed set, so strict-schema providers (Azure OpenAI) accept it. An Azure content-filter block (e.g. the
+  DV-015 injection) is a refusal; document-service then validates with rules (DOC-BR-18).
 - Document text is untrusted (dataset case DV-015 contains an injection attempt).
 
 ## Metrics & gates

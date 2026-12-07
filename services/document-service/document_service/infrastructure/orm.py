@@ -2,9 +2,10 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from insurance_shared.audit import AccessAuditMixin
 from insurance_shared.db import OutboxEventMixin, ProcessedEventMixin, UTCDateTime
 
 
@@ -56,6 +57,8 @@ class ClaimProjectionRow(Base):
     vehicle_registration: Mapped[str | None] = mapped_column(String(12), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    # v1.1 (DOC-BR-16): server default so existing databases gain it via add_missing_columns
+    injury_involved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
 
 
 class ProcessedEventRow(ProcessedEventMixin, Base):
@@ -64,3 +67,7 @@ class ProcessedEventRow(ProcessedEventMixin, Base):
 
 class OutboxEventRow(OutboxEventMixin, Base):
     __tablename__ = "outbox_events"
+
+
+class AccessAuditRow(AccessAuditMixin, Base):
+    """SEC-12 / DOC-BR-19."""

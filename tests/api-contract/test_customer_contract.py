@@ -76,10 +76,24 @@ def test_customer_response_schema_fields(openapi) -> None:
         "date_of_birth",
         "address",
         "status",
+        "kyc_status",
         "created_at",
         "updated_at",
     }
     assert "password" not in str(schema)
+
+
+def test_kyc_schemas_never_expose_full_numbers(openapi) -> None:
+    """CUS-BR-25 / SEC-14: responses carry masked numbers only."""
+    schemas = openapi["components"]["schemas"]
+    assert set(schemas["KycResponse"]["properties"]) == {
+        "kyc_status",
+        "verified_at",
+        "pan_masked",
+        "aadhaar_masked",
+        "failure_reasons",
+    }
+    assert "kyc_status" in schemas["InternalCustomerResponse"]["properties"]
 
 
 @pytest.mark.parametrize(

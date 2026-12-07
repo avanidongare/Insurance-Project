@@ -18,3 +18,9 @@
 | AC-DOC-14 | **Given** `claim.submitted` / `claim.status_changed` delivered twice **Then** applied once; a status change for an unknown claim raises. | DOC-BR-14 |
 | AC-DOC-15 | **Given** a DB failure at commit **Then** the stored file is removed (no orphan). | DOC-BR-15 |
 | AC-DOC-16 | **End-to-end:** an FIR uploaded through document-service unblocks approval of a > ₹50,000 claim in claim-service (via `document.validated`). | BR-02 |
+| AC-DOC-17 | **Given** a claim submitted with `injury_involved = false` **When** uploading a HOSPITAL_BILL / MEDICAL_REPORT / DISCHARGE_SUMMARY **Then** 422 `medical_documents_not_applicable` and nothing stored; with `injury_involved = true` → 201. | DOC-BR-16 |
+| AC-DOC-18 | **Given** an ACCIDENT_REPORT dated on the incident date for the insured vehicle **Then** `VALID`; a different accident date → `INVALID` `DATE_INCONSISTENT`; another vehicle → `REGISTRATION_MISMATCH`. | DOC-BR-17 |
+| AC-DOC-19 | **Given** a DISCHARGE_SUMMARY with admission before the incident or discharge before admission **Then** `INVALID` `DATE_INCONSISTENT`; a hospital bill without a bill number → `MISSING_REQUIRED_FIELD`. | DOC-BR-17 |
+| AC-DOC-20 | **Given** `AI_BACKEND=llm` and an LLM provider that fails or refuses (incl. an Azure content-filter block) **When** a FIR is uploaded **Then** it is validated by the rules backend (not left PENDING) (DOC-BR-18) |
+| AC-DOC-21 | **Given** an LLM backend **When** a document is uploaded **Then** `access_audit_log` has one `ai_input` row for that document with provider and model; uploads and downloads are recorded as `create` / `read`; GET /access-log is ADMIN only. | DOC-BR-19, SEC-12 |
+| AC-DOC-22 | **Given** an upload **When** its body is over 11 MiB **Then** `413 payload_too_large`; a JSON body on the upload route returns 415; uploads above `AI_RATE_LIMIT_PER_MINUTE` per caller return 429. | DOC-BR-20, SEC-15 |

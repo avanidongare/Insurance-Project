@@ -2,6 +2,9 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.3 | 2026-12-03 | HTTP security guardrails: headers, body-size and media-type checks, rate limits (CUS-BR-27, SEC-15) |
+| 1.2 | 2026-12-03 | KYC verification required to buy and claim (CUS-BR-21…25, FR-CUS-06); access audit (CUS-BR-26, SEC-12) |
+| 1.1 | 2026-12-03 | Internal customer lookup for claim-service's decision recommendation (CUS-BR-20) |
 | 1.0 | 2026-12-01 | Initial specification (FR-CUS-01…05) |
 
 Platform rules referenced: BR-09, BR-10, BR-12, SEC-01…SEC-07, AR-06, AR-13.
@@ -32,12 +35,20 @@ Platform rules referenced: BR-09, BR-10, BR-12, SEC-01…SEC-07, AR-06, AR-13.
 | CUS-BR-16 | A profile update must contain at least one field (`422 validation_error`). If nothing actually changes, no event is published. | — |
 | CUS-BR-17 | Events `customer.registered`, `customer.updated` (with `changed_fields`), `customer.deactivated` are written to the outbox in the same transaction as the state change. Event payloads contain no password data. | AR-06 |
 | CUS-BR-18 | Access tokens: JWT HS256 with `sub` (account id), `role`, `iss`, `aud`, `iat`, `exp` (= `JWT_EXPIRES_MINUTES`, default 30, max 60), `jti`. | SEC-01 |
+| CUS-BR-20 | **Internal lookup** `GET /internal/customers/{customer_id}` — SYSTEM tokens only (other roles → 403). Returns only `customer_id`, `status` and `customer_since` (registration date); no name, contact, address or date of birth (data minimisation). Unknown id → `404 customer_not_found`. Used by claim-service (CLM-BR-31). | AR-02, SEC-06 |
+| CUS-BR-21 | **KYC submission** `POST /api/v1/customers/me/kyc` (CUSTOMER, own account only) with `pan`, `aadhaar_number`, `name_on_id`, `date_of_birth`. Verification is **automatic and synchronous** (FR-CUS-06): all checks of CUS-BR-22 pass → status `VERIFIED`, `verified_at` set, event `customer.kyc_verified {customer_id}` in the same transaction. Any check fails → `422 kyc_verification_failed` with one `errors[]` entry per failing field (`loc: ["body", <field>]`, `msg`, `type`), status `FAILED`, the reasons stored. | FR-CUS-06, AR-06 |
+| CUS-BR-22 | **KYC checks** (no external registry in v1): `pan` upper-cased, `^[A-Z]{5}[0-9]{4}[A-Z]$`, 4th character `P` (individual), 5th character = first letter of the last word of `name_on_id` → else `invalid_pan` / `pan_name_mismatch`; `aadhaar_number` (spaces/hyphens removed) 12 digits, first digit 2–9, valid **Verhoeff** check digit → else `invalid_aadhaar`; `name_on_id` (normalised like CUS-BR-07, case-insensitive) equals the profile's `full_name` → else `name_mismatch`; `date_of_birth` equals the profile's → else `dob_mismatch`. | FR-CUS-06 |
+| CUS-BR-23 | **KYC data minimisation** (SEC-14): the full PAN and Aadhaar numbers are never stored, logged or returned. Stored: `pan_last4`, `aadhaar_last4`, and HMAC-SHA256 digests keyed with `KYC_HASH_KEY` (secret, ≥ 32 bytes; the dev default is refused when `ENV=production`). A PAN or Aadhaar digest already VERIFIED for another customer → `409 kyc_identity_in_use` (one identity, one account). | SEC-06, SEC-14 |
+| CUS-BR-24 | **KYC lifecycle:** `NOT_STARTED` → `VERIFIED` (final) or `FAILED` (retry allowed). Submitting after VERIFIED → `409 kyc_already_verified`. More than 5 failed submissions within 24 h → `429 kyc_attempts_exceeded` until 24 h after the first of them (stops guessing ID numbers). After VERIFIED, changing `full_name` → `409 kyc_name_locked` (the name is bound to the verified ID). Customers registered before KYC existed start at `NOT_STARTED`. | SEC-14 |
+| CUS-BR-25 | **KYC visibility:** `GET /api/v1/customers/me/kyc` returns `kyc_status`, `verified_at`, `pan_masked` (`XXXXXX` + last 4), `aadhaar_masked` (`XXXX XXXX ` + last 4) and the last failure reasons. CustomerResponse carries `kyc_status` (staff see it on any customer). The internal lookup (CUS-BR-20) adds `kyc_status` for policy-service (POL-BR-27) and claim-service (CLM-BR-37). | FR-CUS-06, AR-02 |
+| CUS-BR-26 | **Access audit** per SEC-12: every `/api/v1/*` and `/internal/*` request is recorded in `access_audit_log`; ADMIN reads it at `GET /api/v1/access-log`. | SEC-12 |
 | CUS-BR-19 | Passwords stored only as PBKDF2-HMAC-SHA256 hashes (per-account random salt, `PASSWORD_HASH_ITERATIONS`, ≥ 600 000 when `ENV=production`). | SEC-02 |
+| CUS-BR-27 | **HTTP security guardrails** per SEC-15. Routes: `auth`: `POST /api/v1/auth/token`, `POST /api/v1/customers`; `ai`: `POST /api/v1/customers/me/kyc`. Over a limit → `429 rate_limited` with `Retry-After`; oversized body → `413 payload_too_large`; wrong media type → `415 unsupported_media_type`. | SEC-15 |
 
 ## Accepted risks
 - Tokens issued before deactivation remain valid until expiry (≤ 30 min) for endpoints of other services;
   customer-service itself re-checks status (CUS-BR-10). Roadmap: token revocation list.
 
 ## Open questions
-- KYC (PAN/Aadhaar) verification — deferred to v2.
+- KYC against an external registry (NSDL PAN / UIDAI Aadhaar e-KYC) — roadmap; v1 checks format, checksum and profile match only.
 - Email verification flow — deferred (notification-service dependency).

@@ -2,6 +2,8 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.5 | 2026-12-03 | Submit: `403 kyc_required`, `422 claim_exceeds_available_cover` (field error), `503 customer_service_unavailable`; §11 available cover; §12 access log (CLM-BR-37…40) |
+| 1.4 | 2026-12-03 | AI claim decision recommendation — FR-CLM-08: `injury_involved`, §8 / §9 `…/decision-recommendation`, customer-service lookup (CLM-BR-29…35) |
 | 1.3 | 2026-12-02 | Advisory coverage check (RAG) — FR-CLM-07: CLM-BR-21…25, `coverage_assessments` table, `GET`/`POST /api/v1/claims/{id}/coverage` |
 | 1.2 | 2026-12-01 | Version-aware fraud reviews: a CLEARED review only counts for the latest `assessment_version`; CONFIRMED_FRAUD is final (fraud-service FRD-BR-06) |
 | 1.1 | 2026-12-01 | `vehicle_registration` snapshot added to claims and `claim.submitted` (needed by document-service RC checks) |
@@ -27,6 +29,7 @@ Money fields are strings with 2 decimals.
 | `fir_number` | string \| null | |
 | `fir_required` | bool | CLM-BR-03 |
 | `fir_document_received` | bool | |
+| `injury_involved` | bool | CLM-BR-29 |
 | `category`, `severity` | string \| null | AI, advisory |
 | `rejection_reason`, `settlement_reference` | string \| null | |
 | `submitted_at`, `updated_at` | datetime | |
@@ -51,18 +54,20 @@ prior_claims_12m, policy_cancelled, adjuster_id, sum_insured`.
 | `claim_amount` | money | > 0, ≤ 1,00,00,000, 2 dp |
 | `fir_number` | string \| null | 3–50, `^[A-Za-z0-9/-]+$`; required when amount > 50,000 |
 | `has_witness` | bool | default false |
+| `injury_involved` | bool | default false — someone was injured (CLM-BR-29) |
 
 | Status | Body / `type` |
 |---|---|
 | 201 | ClaimResponse (`SUBMITTED`), `Location` header |
+| 403 | `kyc_required` (CLM-BR-37) |
 | 404 | `policy_not_found` |
 | 409 | `duplicate_claim` |
-| 422 | `policy_not_active` / `fir_required` / `claim_exceeds_sum_insured` / `incident_date_in_future` / `incident_outside_policy_period` / `validation_error` |
-| 503 | `policy_service_unavailable` |
+| 422 | `policy_not_active` / `fir_required` / `claim_exceeds_sum_insured` / `claim_exceeds_available_cover` (with `errors[0].loc = ["body","claim_amount"]`, CLM-BR-38) / `incident_date_in_future` / `incident_outside_policy_period` / `validation_error` |
+| 503 | `policy_service_unavailable` / `customer_service_unavailable` (CLM-BR-37) |
 
 Side effect: `claim.submitted` with `data = {claim_id, claim_number, customer_id, policy_id, policy_number,
 policy_type, vehicle_registration, amount, sum_insured, policy_start_date, incident_date, incident_time, reported_date, fir_number,
-has_witness, prior_claims_12m, description, category, severity}`.
+has_witness, injury_involved, prior_claims_12m, description, category, severity}`.
 
 ## 2. List claims — `GET /api/v1/claims?status=&policy_id=&customer_id=&fraud_review_required=&limit=&offset=`
 
@@ -124,7 +129,62 @@ Re-runs retrieval + agent and replaces the stored assessment (CLM-BR-25). No req
 `200 CoverageResponse` · `403 forbidden` · `404 claim_not_found` · `503 coverage_check_unavailable` (policy-service or
 agent failed, or the check is disabled; the previous assessment is kept).
 
-## 8. Probes 🔓
+## 8. Decision recommendation — `GET /api/v1/claims/{claim_id}/decision-recommendation` (ADJUSTER, ADMIN)
+
+Returns the stored advisory recommendation (CLM-BR-34). See §9 to run it.
+
+**DecisionRecommendationResponse**
+
+| Field | Type | Notes |
+|---|---|---|
+| `claim_id` | string | |
+| `recommendation` | `ACCEPT` \| `REJECT` \| `REFER` | advisory (BR-13) |
+| `confidence` | float 0–1 | |
+| `reasons` | `[{code, detail}]` | closed code set (CLM-BR-32) |
+| `missing_information` | string[] | e.g. `FIR_DOCUMENT`, `MEDICAL_DOCUMENT`, `ACCIDENT_REPORT`, `CUSTOMER_PROFILE` |
+| `rationale` | string ≤ 500 | |
+| `inputs` | object | facts used: `customer {status, customer_since} \| null`, `policy {policy_type, start_date, end_date, sum_insured, policy_cancelled}`, `medical_documents[]`, `accident_reports[]`, `other_documents[]` (`{doc_type, is_valid, issues[]}`), `claim_history {total, last_12_months, rejected, confirmed_fraud}` |
+| `ai_backend`, `prompt_version` | string | |
+| `guard_violations` | string[] | CLM-BR-33 |
+| `requested_by` | string | staff account id |
+| `recommended_at` | datetime | |
+| `adjuster_decision` | `APPROVED` \| `REJECTED` \| null | set by the adjuster's transition (CLM-BR-34) |
+| `adjuster_agreed` | bool \| null | null for REFER or before a decision |
+
+| Status | Body / `type` |
+|---|---|
+| 200 | DecisionRecommendationResponse |
+| 403 | `forbidden` (CUSTOMER) |
+| 404 | `claim_not_found` · `decision_not_recommended` (GET, nothing stored yet) |
+| 409 | `decision_not_applicable` (POST, claim not IN_REVIEW) |
+| 503 | `decision_recommendation_unavailable` (POST: agent disabled or failed; previous kept) |
+
+## 9. Run decision recommendation — `POST /api/v1/claims/{claim_id}/decision-recommendation` (ADJUSTER, ADMIN)
+
+Gathers the inputs of CLM-BR-31, runs the Claim Decision Agent and replaces the stored recommendation. No request
+body. `200 DecisionRecommendationResponse` · `403 forbidden` · `404 claim_not_found` · `409 decision_not_applicable` ·
+`503 decision_recommendation_unavailable`.
+
+## 11. Available cover — `GET /api/v1/policies/{policy_id}/available-cover` (owner CUSTOMER, ADJUSTER, ADMIN)
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{policy_id, sum_insured, approved_amount, pending_amount, available_cover, term_start, term_end}` (money as strings, CLM-BR-38/39) |
+| 404 | `policy_not_found` |
+| 503 | `policy_service_unavailable` |
+
+## 12. Access log — `GET /api/v1/access-log` (ADMIN)
+SEC-12 audit trail of this service, newest first. Query: `actor_id`, `resource_id`, `action`
+(`read`|`create`|`update`|`delete`|`ai_input`), `since` (datetime), `limit` (1–200, default 50), `offset`.
+
+| Status | Body / `type` |
+|---|---|
+| 200 | `{items: [{id, occurred_at, actor_id, actor_role, action, method, route, resource_type, resource_id, status_code, outcome, detail, correlation_id}], total, limit, offset}` |
+| 401 | `not_authenticated` / `invalid_token` |
+| 403 | `forbidden` (non-ADMIN) |
+| 422 | `validation_error` |
+
+## 10. Probes 🔓
 `GET /health` → `200 {"status": "ok", "service": "claim-service"}` · `GET /ready` → 200 / 503.
 
 ## Consumed events (queue `claim-service.events`)
@@ -133,9 +193,15 @@ agent failed, or the check is disabled; the previous assessment is kept).
 |---|---|
 | `fraud.assessed` | `claim_id, assessment_version (default 1), risk_score, risk_level, flags[], requires_manual_review` |
 | `fraud.review_completed` | `claim_id, outcome (CLEARED|CONFIRMED_FRAUD), reviewer_id, assessment_version (default 1)` |
-| `document.validated` | `document_id, claim_id, doc_type, is_valid` |
+| `document.validated` | `document_id, claim_id, doc_type, is_valid, issues[] (default [])` — every type is recorded (CLM-BR-30) |
 | `policy.cancelled` | `policy_id` |
 
 ## Outbound dependencies
 `GET {POLICY_SERVICE_URL}/internal/policies/{policy_id}` with a SYSTEM bearer token (subject `claim-service`).
 `POST {POLICY_SERVICE_URL}/internal/policy-wordings/search` (same token): coverage check retrieval (CLM-BR-21).
+`GET {CUSTOMER_SERVICE_URL}/internal/customers/{customer_id}` (same token): customer status for the decision
+recommendation (CLM-BR-31) and the KYC check at submission (CLM-BR-37).
+
+## Security guardrails (SEC-15)
+
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: `ai`: `POST /api/v1/claims`, `POST /api/v1/claims/{id}/coverage`, `POST /api/v1/claims/{id}/decision-recommendation`. Responses carry the SEC-15 security headers.

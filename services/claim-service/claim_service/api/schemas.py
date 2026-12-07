@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, StringConstraints
 
-from claim_service.domain.entities import Claim, CoverageAssessment, HistoryEntry
+from claim_service.domain.entities import Claim, CoverageAssessment, DecisionRecord, HistoryEntry
 
 MoneyOut = Annotated[Decimal, PlainSerializer(lambda v: f"{v:.2f}", return_type=str)]
 PolicyId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,36}$")]  # CLM-BR-20
@@ -30,6 +30,7 @@ class SubmitClaimRequest(_Request):
     claim_amount: Decimal = Field(gt=0, le=Decimal("10000000.00"), decimal_places=2)
     fir_number: FirNumber | None = None
     has_witness: bool = False
+    injury_involved: bool = False  # CLM-BR-29
 
 
 class TransitionRequest(_Request):
@@ -100,6 +101,7 @@ class ClaimResponse(BaseModel):
     fir_number: str | None
     fir_required: bool
     fir_document_received: bool
+    injury_involved: bool
     category: str | None
     severity: str | None
     rejection_reason: str | None
@@ -127,6 +129,7 @@ class ClaimResponse(BaseModel):
             fir_number=c.fir_number,
             fir_required=c.fir_required,
             fir_document_received=c.fir_document_received,
+            injury_involved=c.injury_involved,
             category=c.classification.category if c.classification else None,
             severity=c.classification.severity if c.classification else None,
             rejection_reason=c.rejection_reason,
@@ -211,6 +214,50 @@ class CoverageResponse(BaseModel):
         )
 
 
+class DecisionReasonResponse(BaseModel):
+    code: str
+    detail: str
+
+
+class DecisionRecommendationResponse(BaseModel):
+    """Staff-only advisory recommendation (FR-CLM-08, CLM-BR-34/35)."""
+
+    claim_id: str
+    recommendation: Literal["ACCEPT", "REJECT", "REFER"]
+    confidence: float
+    reasons: list[DecisionReasonResponse]
+    missing_information: list[str]
+    rationale: str
+    inputs: dict
+    ai_backend: str
+    prompt_version: str
+    guard_violations: list[str]
+    requested_by: str
+    recommended_at: datetime
+    adjuster_decision: Literal["APPROVED", "REJECTED"] | None
+    adjuster_agreed: bool | None
+
+    @classmethod
+    def of(cls, r: DecisionRecord) -> "DecisionRecommendationResponse":
+        o = r.outcome
+        return cls(
+            claim_id=r.claim_id,
+            recommendation=o.recommendation.value,
+            confidence=o.confidence,
+            reasons=[DecisionReasonResponse(code=x.code, detail=x.detail) for x in o.reasons],
+            missing_information=list(o.missing_information),
+            rationale=o.rationale,
+            inputs=r.inputs,
+            ai_backend=o.ai_backend,
+            prompt_version=o.prompt_version,
+            guard_violations=list(o.guard_violations),
+            requested_by=r.requested_by,
+            recommended_at=r.recommended_at,
+            adjuster_decision=r.adjuster_decision,  # type: ignore[arg-type]
+            adjuster_agreed=r.adjuster_agreed,
+        )
+
+
 class ProblemDetail(BaseModel):
     type: str
     title: str
@@ -219,6 +266,18 @@ class ProblemDetail(BaseModel):
     instance: str
     correlation_id: str | None = None
     errors: list[dict] | None = None
+
+
+class AvailableCoverResponse(BaseModel):
+    """CLM-BR-39."""
+
+    policy_id: str
+    sum_insured: MoneyOut
+    approved_amount: MoneyOut
+    pending_amount: MoneyOut
+    available_cover: MoneyOut
+    term_start: date
+    term_end: date
 
 
 class HealthResponse(BaseModel):

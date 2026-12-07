@@ -26,3 +26,7 @@ Legend: **U** unit, **I** integration (`services/document-service/tests/integrat
 | 19 | Commit failure removes the file | I | AC-DOC-15 | `test_api_events.py::test_commit_failure_removes_file` |
 | 20 | FIR upload unblocks claim approval | X | AC-DOC-16 | `tests/integration/test_claim_end_to_end.py` |
 | 21 | OpenAPI ⇔ api-spec; problem+json | C | AR-09/10 | `tests/api-contract/test_document_contract.py` |
+| 22 | Medical documents rejected on non-injury claims, accepted on injury claims | I | AC-DOC-17 | `test_api_medical.py` |
+| 23 | Accident report / medical document validation (dataset DV-016…) | AI eval | AC-DOC-18, 19 | `tests/ai-evals/test_ai_eval_gates.py` (document_validation) |
+| 24 | LLM failure → rules validation | U | AC-DOC-20 | `tests/unit/test_validator_fallback.py` |
+| 25 | Upload/download audited; ai_input row only with an LLM backend; ADMIN-only access log | I | AC-DOC-21 | `test_api_access_audit.py` |

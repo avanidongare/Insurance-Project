@@ -13,16 +13,26 @@ from customer_service.api import routes
 from customer_service.application.ports import Clock
 from customer_service.application.services import CustomerApplicationService, SecurityPolicy
 from customer_service.config import CustomerSettings
-from customer_service.infrastructure.orm import Base, OutboxEventRow
+from customer_service.infrastructure.identity import HmacIdentityHasher
+from customer_service.infrastructure.orm import AccessAuditRow, Base, OutboxEventRow
 from customer_service.infrastructure.repositories import SqlUnitOfWork
+from insurance_shared.audit import AccessAuditor
 from insurance_shared.db import create_db_engine, create_session_factory
+from insurance_shared.fastapi_audit import AccessAuditMiddleware, access_log_router
 from insurance_shared.fastapi_errors import install_exception_handlers
+from insurance_shared.http_guard import GuardPolicy, RouteRule, SecurityGuardMiddleware
 from insurance_shared.logging import configure_logging
 from insurance_shared.messaging import OutboxRelay, build_publisher
 from insurance_shared.middleware import CorrelationIdMiddleware
 from insurance_shared.security import PasswordHasher, TokenService, TokenSettings
 
 logger = logging.getLogger(__name__)
+
+SECURITY_ROUTES: tuple[RouteRule, ...] = (  # SEC-15
+    RouteRule("POST", "/api/v1/auth/token", bucket="auth"),
+    RouteRule("POST", "/api/v1/customers", bucket="auth"),
+    RouteRule("POST", "/api/v1/customers/me/kyc", bucket="ai"),
+)
 
 
 def _utcnow() -> datetime:
@@ -63,6 +73,7 @@ def create_app(settings: CustomerSettings | None = None, clock: Clock = _utcnow)
             max_failed_attempts=settings.login_max_failed_attempts,
             lockout=timedelta(minutes=settings.login_lockout_minutes),
         ),
+        identity_hasher=HmacIdentityHasher(settings.kyc_hash_key.get_secret_value()),
     )
 
     @contextlib.asynccontextmanager
@@ -102,10 +113,13 @@ def create_app(settings: CustomerSettings | None = None, clock: Clock = _utcnow)
     app.state.outbox_relay = relay
     app.state.token_service = token_service
     app.state.customer_service = service
+    app.state.access_auditor = AccessAuditor(session_factory, AccessAuditRow, clock)  # SEC-12
 
+    app.add_middleware(SecurityGuardMiddleware, policy=GuardPolicy.from_settings(settings, SECURITY_ROUTES))
+    app.add_middleware(AccessAuditMiddleware)  # inside CorrelationIdMiddleware: correlation id already set
     app.add_middleware(CorrelationIdMiddleware)
     install_exception_handlers(app)
-    for router in (routes.auth, routes.customers, routes.staff, routes.health):
+    for router in (routes.auth, routes.customers, routes.staff, routes.internal, routes.health, access_log_router()):
         app.include_router(router)
     return app
 

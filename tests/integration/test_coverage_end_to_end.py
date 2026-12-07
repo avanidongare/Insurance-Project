@@ -45,11 +45,12 @@ def _buy(policy_client, headers, policy_type: str, registration: str) -> dict:  
     return policy.json()
 
 
-def test_coverage_check_uses_real_policy_wordings(customer_client, policy_client, claim_client) -> None:
+def test_coverage_check_uses_real_policy_wordings(customer_client, policy_client, claim_client, complete_kyc) -> None:
     """AC-CLM-27."""
     today = business_date(datetime.now(UTC)).isoformat()
     customer_client.post("/api/v1/customers", json=CUSTOMER)
     customer = _login(customer_client, CUSTOMER["email"], CUSTOMER["password"])
+    complete_kyc(customer, CUSTOMER)  # FR-CUS-06: required to buy and to claim
     admin = _login(customer_client, ADMIN["email"], ADMIN["password"])
 
     comprehensive = _buy(policy_client, customer, "COMPREHENSIVE", "TN09AB4321")

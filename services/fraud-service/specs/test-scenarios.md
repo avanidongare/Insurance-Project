@@ -16,3 +16,6 @@
 | 12 | Queue filters and ordering | I | AC-FRD-11 | `test_api_assessments.py::test_review_queue` |
 | 13 | Fraud review across claim/document/fraud services | X | AC-FRD-13 | `tests/integration/test_fraud_review_end_to_end.py` |
 | 14 | OpenAPI ⇔ api-spec | C | AR-09 | `tests/api-contract/test_fraud_contract.py` |
+| 15 | LLM omits factual flags → restored | U | AC-FRD-14 | `tests/ai-evals/test_llm_guardrails.py` |
+| 16 | FRAUD_AI_BACKEND overrides AI_BACKEND | U | AC-FRD-15 | `tests/unit/test_assessor.py` |
+| 17 | ai_input row only with an LLM backend; reads audited; ADMIN-only access log | I | AC-FRD-16 | `test_access_audit.py` |

@@ -7,8 +7,9 @@ from datetime import date, datetime
 from typing import Protocol, Self
 
 from insurance_shared.messaging.envelope import EventEnvelope
+from policy_service.domain.assistant import AssistantDraft, ChatTurn
 from policy_service.domain.entities import HistoryEntry, Policy, PolicyStatus, Quote
-from policy_service.domain.wording import WordingSearchResult
+from policy_service.domain.wording import ClausePassage, WordingSearchResult
 
 Clock = Callable[[], datetime]
 
@@ -45,6 +46,13 @@ class CustomerStatusRepository(Protocol):
     def mark_deactivated(self, customer_id: str, at: datetime) -> None: ...
 
 
+class CustomerKycGateway(Protocol):
+    """POL-BR-27: the customer's KYC status from customer-service (None = unknown customer).
+    Raises ``CustomerServiceUnavailable`` when customer-service cannot answer."""
+
+    def kyc_status(self, customer_id: str) -> str | None: ...
+
+
 class ProcessedEventRepository(Protocol):
     def exists(self, event_id: str) -> bool: ...
 
@@ -70,3 +78,17 @@ class WordingIndex(Protocol):
     """Clause retrieval over the packaged policy wordings (POL-BR-22)."""
 
     def search(self, policy_type: str, query: str, category: str | None, k: int) -> WordingSearchResult: ...
+
+
+class PolicyAssistant(Protocol):
+    """Generation step of the policy assistant (POL-BR-32/33). Never raises for an LLM failure: falls back to rules."""
+
+    def answer(
+        self,
+        *,
+        question: str,
+        history: tuple[ChatTurn, ...],
+        policy_type: str,
+        passages: tuple[ClausePassage, ...],
+        audit_resource: tuple[str, str | None],
+    ) -> AssistantDraft: ...

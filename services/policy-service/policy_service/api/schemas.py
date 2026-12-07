@@ -1,11 +1,13 @@
 """Request/response models — specs/api-spec.md."""
 
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, StringConstraints, model_validator
 
+from policy_service.domain.assistant import AssistantReply, ChatRole, ChatTurn
 from policy_service.domain.entities import HistoryEntry, Policy, Quote, Vehicle
 from policy_service.domain.pricing import MAX_IDV, MIN_IDV, PolicyType, Premium, VehicleType
 from policy_service.domain.rules import MIN_MANUFACTURE_YEAR, normalize_registration
@@ -293,3 +295,64 @@ class ProblemDetail(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     service: str | None = None
+
+
+# ---------------------------------------------------------------- policy assistant (POL-BR-30..34)
+class ChatTurnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+    def to_domain(self) -> ChatTurn:
+        return ChatTurn(ChatRole(self.role), self.content)
+
+
+class AssistantChatRequest(BaseModel):
+    """POST /api/v1/assistant/chat — exactly one of policy_id / policy_type (POL-BR-30)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+    policy_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")] | None = None
+    policy_type: PolicyType | None = None
+    history: list[ChatTurnIn] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def _one_scope(self) -> Self:
+        if (self.policy_id is None) == (self.policy_type is None):
+            raise ValueError("give exactly one of policy_id or policy_type")
+        return self
+
+
+class CitationResponse(BaseModel):
+    clause_id: str
+    section: Literal["COVER", "EXCLUSION", "CONDITION", "DEDUCTIBLE"]
+    title: str
+    excerpt: str
+
+
+class AssistantChatResponse(BaseModel):
+    answer: str
+    answered: bool
+    citations: list[CitationResponse]
+    policy_type: PolicyType
+    policy_id: str | None
+    wording_version: str
+    ai_backend: str
+    prompt_version: str
+    disclaimer: str
+
+    @classmethod
+    def of(cls, r: AssistantReply) -> "AssistantChatResponse":
+        return cls(
+            answer=r.answer,
+            answered=r.answered,
+            citations=[CitationResponse(**asdict(c)) for c in r.citations],
+            policy_type=r.policy_type,
+            policy_id=r.policy_id,
+            wording_version=r.wording_version,
+            ai_backend=r.ai_backend,
+            prompt_version=r.prompt_version,
+            disclaimer=r.disclaimer,
+        )

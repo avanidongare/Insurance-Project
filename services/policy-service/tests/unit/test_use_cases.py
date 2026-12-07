@@ -9,6 +9,11 @@ from policy_service.application.services import PolicyApplicationService
 NOW = datetime(2026, 6, 15, 6, 0, tzinfo=UTC)
 
 
+class _AlwaysVerified:
+    def kyc_status(self, customer_id: str) -> str:
+        return "VERIFIED"
+
+
 class FakeCustomers:
     def __init__(self) -> None:
         self.deactivated: dict[str, datetime] = {}
@@ -49,7 +54,11 @@ class FakeUow:
 def test_customer_deactivated_idempotent() -> None:
     """POL-BR-08, POL-BR-19 / AC-POL-16: redelivery of the same event is a no-op."""
     customers, processed = FakeCustomers(), FakeProcessed()
-    service = PolicyApplicationService(lambda: FakeUow(customers, processed), clock=lambda: NOW)  # type: ignore[arg-type,return-value]
+    service = PolicyApplicationService(  # type: ignore[arg-type]
+        lambda: FakeUow(customers, processed),  # type: ignore[arg-type,return-value]
+        clock=lambda: NOW,
+        kyc=_AlwaysVerified(),
+    )
     event = EventEnvelope.create("customer.deactivated", "customer-service", {"customer_id": "c1"})
 
     assert service.handle_customer_deactivated(event) is True
