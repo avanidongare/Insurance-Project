@@ -49,7 +49,7 @@ insurance-platform/
 ├── scripts/                 quality gates, AI evals, baseline, Promptfoo export, OpenAPI export
 ├── web/                     SPA front end (vanilla JS, no build) + same-origin proxy to the services (server.py)
 ├── docker-compose.yml       RabbitMQ + implemented services + web UI (images: <namespace>/insurance-*)
-└── .github/workflows/ci.yml Lint → Unit → Integration → Contract → AI harness → Security → Docker
+└── .github/workflows/ci.yml Lint → Unit → Integration → Contract → AI harness → Security → Docker build + push
 ```
 
 ## Setup
@@ -139,6 +139,22 @@ python scripts/docker_publish.py --namespace <dockerhub-user> --push  # build, t
 docker compose pull && docker compose up -d
 ```
 Images hold no secrets: `JWT_SECRET`, API keys and storage credentials are passed at run time from `.env`.
+
+**CI/CD (GitHub Actions, `.github/workflows/ci.yml` job 7).** Every run builds the seven images, scans them with
+trivy and smoke-tests them. Once every earlier gate passes, they are pushed to Docker Hub:
+
+| Trigger | Tags pushed |
+|---|---|
+| push to `main` | `latest`, `sha-<commit>` |
+| push of tag `v1.2.3` | `1.2.3`, `1.2`, `sha-<commit>` |
+| manual run (*Run workflow*, `publish_images` ticked) | `<branch>`, `sha-<commit>` |
+| pull request | built, scanned and tested only, never pushed |
+
+One-time setup, in GitHub → *Settings → Secrets and variables → Actions*:
+- secret `DOCKERHUB_USERNAME`: your Docker Hub user
+- secret `DOCKERHUB_TOKEN`: a Docker Hub access token with *Read & Write* scope
+- variable `DOCKERHUB_NAMESPACE` (recommended): the user or organisation to push to. Without it the username secret
+  is used, and GitHub then masks the image names in the logs as `***`.
 
 ### 6. Tests and quality gates
 ```bash

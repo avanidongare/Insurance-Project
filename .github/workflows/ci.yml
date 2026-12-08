@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]   # release: also publishes semver-tagged images
   pull_request:
   workflow_dispatch:
     inputs:
@@ -10,10 +11,15 @@ on:
         description: "Also run the AI evals against the live Claude backend (costs money)"
         type: boolean
         default: false
+      publish_images:
+        description: "Push the built images to Docker Hub (tags: branch name + sha-<commit>)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # never cancel a run that may be pushing images (main / release tags); superseded PR runs are cancelled
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -154,46 +160,93 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
 
-  # 7. Docker build ---------------------------------------------------------------------------------------
-  docker-build:
-    name: 7 · Docker build (${{ matrix.service }})
+  # 7. Docker build, scan, smoke test and publish to Docker Hub ------------------------------------------
+  # Every run builds, scans (trivy) and smoke-tests each image. Images are pushed to Docker Hub only when the
+  # gates above passed AND the run is a push to main, a v* tag, or a manual run with publish_images=true.
+  # Repo settings needed: secrets DOCKERHUB_USERNAME + DOCKERHUB_TOKEN (a Docker Hub access token, Read & Write);
+  # optional variable DOCKERHUB_NAMESPACE (org to push to; defaults to DOCKERHUB_USERNAME).
+  # Image names match docker-compose.yml: <namespace>/insurance-<service>:<tag>.
+  docker-publish:
+    name: 7 · Docker build & publish (${{ matrix.service }})
     needs: security-scan
     runs-on: ubuntu-latest
+    env:
+      PUBLISH: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_images) }}
+      IMAGE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME || 'sureclaim' }}/insurance-${{ matrix.service }}
     strategy:
       fail-fast: false
       matrix:   # add each service here when it reaches "complete"
         include:
-          - { service: customer-service, port: 8001 }
-          - { service: policy-service, port: 8002 }
-          - { service: claim-service, port: 8003 }
-          - { service: document-service, port: 8004 }
-          - { service: fraud-service, port: 8005 }
-          - { service: notification-service, port: 8006 }
+          - { service: customer-service, dockerfile: services/customer-service/Dockerfile, port: 8001 }
+          - { service: policy-service, dockerfile: services/policy-service/Dockerfile, port: 8002 }
+          - { service: claim-service, dockerfile: services/claim-service/Dockerfile, port: 8003 }
+          - { service: document-service, dockerfile: services/document-service/Dockerfile, port: 8004 }
+          - { service: fraud-service, dockerfile: services/fraud-service/Dockerfile, port: 8005 }
+          - { service: notification-service, dockerfile: services/notification-service/Dockerfile, port: 8006 }
+          - { service: web, dockerfile: web/Dockerfile, port: 3000, no_ready: true }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          # main -> latest + sha-<short>; tag v1.2.3 -> 1.2.3, 1.2 + sha-<short>; PR / branch -> pr-N / branch name
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
+            type=ref,event=pr
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=insurance-${{ matrix.service }}
       - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: services/${{ matrix.service }}/Dockerfile
-          tags: insurance/${{ matrix.service }}:${{ github.sha }}
-          load: true
+          file: ${{ matrix.dockerfile }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          load: true    # into the local daemon: scan and smoke-test exactly what gets pushed
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
       - name: Container scan (trivy)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: insurance/${{ matrix.service }}:${{ github.sha }}
+          image-ref: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
       - name: Smoke test container
+        env:
+          REF: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+          PORT: ${{ matrix.port }}
+          NO_READY: ${{ matrix.no_ready || false }}
         run: |
-          docker run -d --name smoke -p 18000:${{ matrix.port }} -e JWT_SECRET="$(openssl rand -hex 32)" \
-            insurance/${{ matrix.service }}:${{ github.sha }}
+          docker run -d --name smoke -p 18000:"$PORT" -e JWT_SECRET="$(openssl rand -hex 32)" "$REF"
           for i in $(seq 1 30); do curl -fsS http://localhost:18000/health && break; sleep 1; done
-          curl -fsS http://localhost:18000/ready
+          curl -fsS http://localhost:18000/health
+          if [ "$NO_READY" != "true" ]; then curl -fsS http://localhost:18000/ready; fi
           test "$(docker inspect --format '{{.Config.User}}' smoke)" = "appuser"
           docker rm -f smoke
+      - name: Log in to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push to Docker Hub
+        if: env.PUBLISH == 'true'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          echo "$TAGS" | while read -r ref; do
+            [ -n "$ref" ] && docker push "$ref"
+          done
+          {
+            echo "### insurance-${{ matrix.service }}"
+            echo "$TAGS" | sed 's/^/- `/; s/$/`/'
+          } >> "$GITHUB_STEP_SUMMARY"
