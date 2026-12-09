@@ -148,6 +148,19 @@ class ClaimPage(BaseModel):
     offset: int
 
 
+class SupportChatRequest(_Request):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+    claim_id: PolicyId | None = None
+
+
+class SupportChatResponse(BaseModel):
+    answered: bool
+    answer: str
+    claim_id: str | None = None
+    status: StatusName | None = None
+    ai_backend: str | None = None  # CLM-BR-44: rules | rules-fallback | LLM provider
+
+
 class HistoryEntryResponse(BaseModel):
     from_status: str | None
     to_status: str

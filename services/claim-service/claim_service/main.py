@@ -16,6 +16,7 @@ from claim_service.application.ports import (
     CustomerGateway,
     DecisionRecommender,
     PolicyGateway,
+    SupportResponder,
 )
 from claim_service.application.services import ClaimApplicationService
 from claim_service.config import ClaimSettings
@@ -26,6 +27,7 @@ from claim_service.infrastructure.decision import AgentDecisionRecommender
 from claim_service.infrastructure.orm import AccessAuditRow, Base, OutboxEventRow
 from claim_service.infrastructure.policy_gateway import HttpPolicyGateway
 from claim_service.infrastructure.repositories import SqlUnitOfWork
+from claim_service.infrastructure.support import LangGraphSupportResponder
 from insurance_ai.base import AzureOpenAIJSONClient, ClaudeJSONClient, JSONLLMClient, default_llm_client
 from insurance_ai.coverage_check import CoverageCheckAgent
 from insurance_ai.guardrails import guarded
@@ -45,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 SECURITY_ROUTES: tuple[RouteRule, ...] = (  # SEC-15
     RouteRule("POST", "/api/v1/claims", bucket="ai"),
+    RouteRule("POST", "/api/v1/support/chat", bucket="ai"),
     RouteRule("POST", r"/api/v1/claims/[^/]+/(coverage|decision-recommendation)", bucket="ai"),
 )
 _DEFAULT = object()
@@ -106,6 +109,7 @@ def create_app(
     coverage_checker: CoverageChecker | object | None = _DEFAULT,  # same convention (CLM-BR-24)
     customer_gateway: CustomerGateway | None = None,
     decision_recommender: DecisionRecommender | object | None = _DEFAULT,  # same convention (CLM-BR-35)
+    support_responder: SupportResponder | object | None = _DEFAULT,  # same convention (CLM-BR-43)
 ) -> FastAPI:
     """``policy_gateway`` / ``classifier`` / ``coverage_checker`` can be injected (tests, cross-service harness)."""
     settings = settings or ClaimSettings.from_env()
@@ -163,6 +167,13 @@ def create_app(
             if backend == "off"
             else AgentDecisionRecommender(backend, llm=_agent_llm(settings, backend), recorder=auditor)
         )
+    if support_responder is _DEFAULT:
+        backend = settings.effective_support_backend
+        support_responder = (
+            None
+            if backend == "off"
+            else LangGraphSupportResponder(backend, llm=_agent_llm(settings, backend), recorder=auditor)
+        )
     service = ClaimApplicationService(
         uow_factory=lambda: SqlUnitOfWork(session_factory, after_commit=relay.flush),
         policy_gateway=policy_gateway,
@@ -172,6 +183,7 @@ def create_app(
         coverage_checker=coverage_checker,  # type: ignore[arg-type]
         customer_gateway=customer_gateway,
         decision_recommender=decision_recommender,  # type: ignore[arg-type]
+        support_responder=support_responder,  # type: ignore[arg-type]
     )
     consumer = None
     if settings.messaging_backend == "rabbitmq":
@@ -207,6 +219,7 @@ def create_app(
                 ),
                 "coverage_model": coverage_agent.model if coverage_agent else None,
                 "decision_backend": settings.effective_decision_backend,
+                "support_backend": settings.effective_support_backend,
             },
         )
         try:
@@ -240,7 +253,7 @@ def create_app(
     app.add_middleware(AccessAuditMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     install_exception_handlers(app)
-    for router in (routes.claims, routes.policies, routes.health, access_log_router()):
+    for router in (routes.claims, routes.policies, routes.support, routes.health, access_log_router()):
         app.include_router(router)
     return app
 

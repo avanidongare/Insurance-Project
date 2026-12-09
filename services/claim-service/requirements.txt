@@ -8,6 +8,8 @@ SQLAlchemy==2.1.9
 PyJWT==2.15.1
 pika==1.5.0
 httpx==0.28.1
+langgraph==1.3.0
+langchain-core==1.9.2
 # CLM-BR-26/27: Claude for the coverage check, via the Claude API or Microsoft Foundry (imported only when enabled)
 anthropic==2.16.0
 openai==3.62.2  # CLM-BR-28: Azure OpenAI deployments (e.g. GPT-4o in Microsoft Foundry)

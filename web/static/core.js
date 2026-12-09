@@ -78,6 +78,7 @@ const BADGE_CLASS = {
   REJECTED: 'b-bad', CANCELLED: 'b-bad', INVALID: 'b-bad', HIGH: 'b-bad', CONFIRMED_FRAUD: 'b-bad', DEACTIVATED: 'b-bad', offline: 'b-bad',
   LIKELY_COVERED: 'b-ok', LIKELY_NOT_COVERED: 'b-bad', NEEDS_REVIEW: 'b-warn', COVER: 'b-ok', EXCLUSION: 'b-bad', CONDITION: 'b-info',
   VERIFIED: 'b-ok', NOT_STARTED: 'b-warn', FAILED: 'b-bad', allowed: 'b-ok', denied: 'b-bad', error: 'b-warn',
+  llm: 'b-ok', rules: 'b-info', 'rules-fallback': 'b-warn',
   read: 'b-info', create: 'b-brand', update: 'b-brand', delete: 'b-bad', ai_input: 'b-warn',
 };
 const badge = (value, text) => html`<span class="badge ${BADGE_CLASS[value] || ''}">${text || fmt.label(value)}</span>`;
@@ -134,6 +135,7 @@ const FRIENDLY = {
   fraud_assessment_pending: 'The fraud assessment has not arrived yet. Try again in a moment.',
   fraud_review_pending: 'This claim needs a completed fraud review before approval.',
   fraud_confirmed: 'Fraud was confirmed on this claim, so it cannot be approved.',
+  support_unavailable: 'The claim support assistant is switched off right now.',
   coverage_check_unavailable: 'The coverage check couldn’t reach the policy wording service. Try again shortly.',
   policy_cancelled_cannot_renew: 'A cancelled policy can never be renewed.',
   renewal_window_not_open: 'Renewal opens 30 days before the policy ends.',

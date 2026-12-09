@@ -51,3 +51,7 @@ Legend: **U** unit, **I** integration (`services/claim-service/tests/integration
 | 44 | Remaining cover: approved + pending reduce it, rejected does not; field-level 422; boundary | I | AC-CLM-44 | `test_api_kyc_and_cover.py` |
 | 45 | Available-cover endpoint ownership | I | AC-CLM-45 | `test_api_kyc_and_cover.py` |
 | 46 | ai_input audit rows only for LLM calls; ADMIN-only access log | I | AC-CLM-46 | `test_api_access_audit.py` |
+| 47 | Support chat via API: status / FIR answers, IDOR 404, staff without claim id, backend off → 503 | I | AC-CLM-48, 51 | `test_api_support.py` |
+| 48 | Support graph: rules intents, grounded LLM answer, prompt shape | U | AC-CLM-48, 49 | `tests/unit/test_support_agent.py` |
+| 49 | Support grounding guard: status mismatch, unsupported number, decision promise | U | AC-CLM-50 | `tests/unit/test_support_agent.py` |
+| 50 | Support LLM failure → rules-fallback | U | AC-CLM-51 | `tests/unit/test_support_agent.py` |

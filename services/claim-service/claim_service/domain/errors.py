@@ -70,6 +70,15 @@ class DecisionRecommendationUnavailable(ServiceUnavailable):
         super().__init__("The decision recommendation is unavailable; please retry shortly.")
 
 
+class SupportUnavailable(ServiceUnavailable):
+    """CLM-BR-43: SUPPORT_AI_BACKEND=off."""
+
+    error_type = "support_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The customer support assistant is unavailable.")
+
+
 class DuplicateClaim(Conflict):
     error_type = "duplicate_claim"
 

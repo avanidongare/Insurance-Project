@@ -2,6 +2,7 @@
 
 | Spec version | Date | Change |
 |---|---|---|
+| 1.6 | 2026-12-09 | §2 Customer Support Agent `POST /api/v1/support/chat`: `ai_backend`, `503 support_unavailable`, `ai` rate-limit bucket (CLM-BR-42…45) |
 | 1.5 | 2026-12-03 | Submit: `403 kyc_required`, `422 claim_exceeds_available_cover` (field error), `503 customer_service_unavailable`; §11 available cover; §12 access log (CLM-BR-37…40) |
 | 1.4 | 2026-12-03 | AI claim decision recommendation — FR-CLM-08: `injury_involved`, §8 / §9 `…/decision-recommendation`, customer-service lookup (CLM-BR-29…35) |
 | 1.3 | 2026-12-02 | Advisory coverage check (RAG) — FR-CLM-07: CLM-BR-21…25, `coverage_assessments` table, `GET`/`POST /api/v1/claims/{id}/coverage` |
@@ -69,7 +70,18 @@ Side effect: `claim.submitted` with `data = {claim_id, claim_number, customer_id
 policy_type, vehicle_registration, amount, sum_insured, policy_start_date, incident_date, incident_time, reported_date, fir_number,
 has_witness, injury_involved, prior_claims_12m, description, category, severity}`.
 
-## 2. List claims — `GET /api/v1/claims?status=&policy_id=&customer_id=&fraud_review_required=&limit=&offset=`
+## 2. Customer Support Agent — `POST /api/v1/support/chat`
+
+Customer, adjuster or admin asks about a claim (CLM-BR-42…45). Request `{ "question": string (3–1000), "claim_id": string | null }`.
+Customers only receive facts for claims they own; without `claim_id` a customer gets their most recent claim. Staff must give
+`claim_id`. The agent answers status, FIR/document, approval and settlement facts only; it never changes claim state or reveals
+an unauthorized claim. Backend: `SUPPORT_AI_BACKEND` (`rules` | `llm` | `off`; unset → `AI_BACKEND`).
+
+`200 { "answered": boolean, "answer": string, "claim_id": string | null, "status": ClaimStatus | null, "ai_backend": string | null }`
+(`ai_backend`: `rules`, `rules-fallback` or the LLM provider; null when `answered = false`) ·
+`404 claim_not_found` · `422 validation_error` · `503 support_unavailable` (backend `off`).
+
+## 3. List claims — `GET /api/v1/claims?status=&policy_id=&customer_id=&fraud_review_required=&limit=&offset=`
 
 CUSTOMER: own claims only (`customer_id` ignored). ADJUSTER/ADMIN: all, filterable. Newest first.
 `200 {items: ClaimResponse[], total, limit, offset}` · `422 validation_error`.
@@ -204,4 +216,4 @@ recommendation (CLM-BR-31) and the KYC check at submission (CLM-BR-37).
 
 ## Security guardrails (SEC-15)
 
-Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: `ai`: `POST /api/v1/claims`, `POST /api/v1/claims/{id}/coverage`, `POST /api/v1/claims/{id}/decision-recommendation`. Responses carry the SEC-15 security headers.
+Every endpoint can also answer `413 payload_too_large`, `415 unsupported_media_type` or `429 rate_limited` (with `Retry-After`), as problem+json, before the endpoint runs. Rate-limited routes: `ai`: `POST /api/v1/claims`, `POST /api/v1/claims/{id}/coverage`, `POST /api/v1/claims/{id}/decision-recommendation`, `POST /api/v1/support/chat`. Responses carry the SEC-15 security headers.

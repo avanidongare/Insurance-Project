@@ -40,3 +40,32 @@ class Page[T]:
     total: int
     limit: int
     offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class SupportFacts:
+    """CLM-BR-42: the only claim facts the Customer Support Agent may use. Nothing personal."""
+
+    claim_number: str
+    status: str
+    fir_required: bool
+    fir_document_received: bool
+    approved_amount: str | None
+    settlement_reference: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SupportOutcome:
+    answer: str
+    intent: str
+    ai_backend: str  # CLM-BR-44: the backend whose text is shown (provider, rules, rules-fallback)
+    guard_violations: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SupportReply:
+    answered: bool
+    answer: str
+    claim_id: str | None = None
+    status: ClaimStatus | None = None
+    ai_backend: str | None = None

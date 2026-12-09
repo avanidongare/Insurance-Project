@@ -506,6 +506,7 @@ route('/claims/:id', { nav: 'claims' }, async ({ id }, query, alive) => {
       <div class="stack">
         ${sv ? coveragePanel(coverage) : ''}
         ${sv ? riskPanel(c, sv) : ''}
+        ${supportPanel(c)}
         <article class="card panel"><div class="panel-header"><h2>Timeline</h2></div>
           <ul class="timeline">
             <li><strong>Submitted</strong><div class="muted small">${fmt.datetime(c.submitted_at)}</div></li>
@@ -513,7 +514,10 @@ route('/claims/:id', { nav: 'claims' }, async ({ id }, query, alive) => {
               <div class="muted small">${fmt.datetime(h.occurred_at)}${h.reason ? ` · ${h.reason}` : ''}</div></li>`)}
           </ul></article>
       </div>
-    </section>`, { actions: claimActions(c), forms: documentForms(c) });
+    </section>`, (() => {
+    const support = supportHandlers(c);
+    return { actions: { ...claimActions(c), ...support.actions }, forms: { ...documentForms(c), ...support.forms }, mount: support.mount };
+  })());
 });
 
 function documentsPanel(c, docs) {
@@ -552,6 +556,76 @@ function documentForms(c) {
       const doc = await api('document', `claims/${c.id}/documents`, { method: 'POST', form: body });
       toast(`${fmt.label(doc.doc_type)} uploaded${doc.validation_status === 'INVALID' ? ' — but it did not pass the automatic check.' : '.'}`);
       render();
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ claim support chat (CLM-BR-42…45) */
+const SUPPORT_SUGGESTIONS = ['What is the status of my claim?', 'Is my FIR document received?',
+  'Which documents are missing?', 'When will I get my payout?'];
+// One conversation per claim, kept only in this tab (the server keeps none).
+const supportChat = { claimId: null, turns: [] };
+// The badge says which branch of the LangGraph workflow produced the text the user sees.
+const SUPPORT_PATHS = {
+  rules: ['rules', 'Rules', 'Answered from fixed templates over the claim facts.'],
+  'rules-fallback': ['rules-fallback', 'Rules fallback', 'The LLM was unavailable or the question was blocked, so the rules answered.'],
+};
+function supportPath(backend) {
+  const [key, label, hint] = SUPPORT_PATHS[backend] || ['llm', `LLM · ${backend}`, 'Written by the LLM and checked against the claim facts.'];
+  return html`<span title="${hint}">${badge(key, label)}</span>`;
+}
+function supportLog(pending) {
+  if (!supportChat.turns.length && !pending) {
+    return html`<div class="chat-intro"><strong>Ask about this claim.</strong>
+      <span class="muted small">I answer from this claim’s status, FIR and settlement records. I can’t change or decide the claim.</span>
+      <div class="suggestions">${SUPPORT_SUGGESTIONS.map((q) => html`<button type="button" class="chip" data-action="support-suggest" data-q="${q}">${q}</button>`)}</div></div>`;
+  }
+  return html`${supportChat.turns.map((t) => (t.role === 'user'
+    ? html`<div class="msg user">${t.content}</div>`
+    : html`<div class="msg bot"><div class="msg-text">${t.content}</div><div class="msg-meta">${supportPath(t.backend)}</div></div>`))}
+    ${pending ? html`<div class="msg bot typing">Checking your claim…</div>` : ''}`;
+}
+function supportPanel(c) {
+  if (supportChat.claimId !== c.id) { supportChat.claimId = c.id; supportChat.turns = []; }
+  return html`<article class="card panel chat"><div class="panel-header"><h2>Ask about this claim</h2>
+      ${supportChat.turns.length ? html`<button type="button" class="btn btn-secondary btn-sm" data-action="support-clear">New conversation</button>` : ''}</div>
+    <div class="chat-log" id="support-log" aria-live="polite" style="min-height:160px;max-height:40vh">${supportLog(false)}</div>
+    <form data-form="support" class="chat-form">
+      <label class="field"><span class="sr-only">Your question</span>
+        <textarea name="question" rows="2" required minlength="3" maxlength="1000" placeholder="For example: has my FIR been received?"></textarea></label>
+      <button class="btn btn-primary">${icon('chat')}Send</button>
+    </form></article>`;
+}
+function supportHandlers(c) {
+  const redraw = (pending = false) => {
+    const log = document.getElementById('support-log');
+    if (!log) return;
+    log.innerHTML = htmlValue(supportLog(pending));
+    log.scrollTop = log.scrollHeight;
+  };
+  return {
+    actions: {
+      'support-suggest': (el) => { const f = document.querySelector('form[data-form="support"]'); f.question.value = el.dataset.q; f.requestSubmit(); },
+      'support-clear': () => { supportChat.turns = []; render(); },
+    },
+    forms: {
+      support: async (d, form) => {
+        const question = d.question;
+        supportChat.turns.push({ role: 'user', content: question });
+        form.reset(); redraw(true);
+        try {
+          const reply = await api('claim', 'support/chat', { method: 'POST', json: { question, claim_id: c.id } });
+          supportChat.turns.push({ role: 'assistant', content: reply.answer, backend: reply.ai_backend });
+        } catch (err) {
+          supportChat.turns.pop(); form.question.value = question;
+          throw err;
+        } finally { redraw(false); }
+      },
+    },
+    mount: (main) => {
+      const box = main.querySelector('form[data-form="support"] textarea');
+      if (box) box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); box.form.requestSubmit(); } });
+      redraw(false);
     },
   };
 }

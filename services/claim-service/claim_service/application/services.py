@@ -6,7 +6,14 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from claim_service import SERVICE_NAME
-from claim_service.application.dto import ClaimFilters, Page, SubmitClaimCommand, TransitionCommand
+from claim_service.application.dto import (
+    ClaimFilters,
+    Page,
+    SubmitClaimCommand,
+    SupportFacts,
+    SupportReply,
+    TransitionCommand,
+)
 from claim_service.application.ports import (
     ClaimClassifier,
     Clock,
@@ -14,6 +21,7 @@ from claim_service.application.ports import (
     CustomerGateway,
     DecisionRecommender,
     PolicyGateway,
+    SupportResponder,
     UnitOfWork,
 )
 from claim_service.domain.entities import (
@@ -41,6 +49,7 @@ from claim_service.domain.errors import (
     DuplicateClaim,
     KycRequired,
     PolicyNotFound,
+    SupportUnavailable,
 )
 from claim_service.domain.rules import (
     CoverSummary,
@@ -71,6 +80,7 @@ class ClaimApplicationService:
         coverage_checker: CoverageChecker | None = None,
         customer_gateway: CustomerGateway | None = None,
         decision_recommender: DecisionRecommender | None = None,
+        support_responder: SupportResponder | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._policies = policy_gateway
@@ -80,6 +90,7 @@ class ClaimApplicationService:
         self._coverage = coverage_checker
         self._customers = customer_gateway
         self._decider = decision_recommender
+        self._support = support_responder
         self._handlers: dict[str, Callable[[EventEnvelope, datetime, UnitOfWork], None]] = {
             "fraud.assessed": self._on_fraud_assessed,
             "fraud.review_completed": self._on_fraud_review_completed,
@@ -270,6 +281,40 @@ class ClaimApplicationService:
     def get_claim(self, principal: Principal, claim_id: str) -> Claim:
         with self._uow_factory() as uow:
             return self._load_for(uow, principal, claim_id)
+
+    def support_chat(self, principal: Principal, question: str, claim_id: str | None = None) -> SupportReply:
+        """CLM-BR-42..45: answer only from the stored facts of a claim the caller may see (AR-13)."""
+        if self._support is None:
+            raise SupportUnavailable()
+        with self._uow_factory() as uow:
+            if claim_id:
+                claim = self._load_for(uow, principal, claim_id)
+            elif principal.role is Role.CUSTOMER:
+                page, _ = uow.claims.list(
+                    customer_id=principal.subject,
+                    status=None,
+                    policy_id=None,
+                    fraud_review_required=None,
+                    limit=1,
+                    offset=0,
+                )
+                claim = page[0] if page else None
+            else:
+                claim = None
+
+        if claim is None:
+            return SupportReply(False, "I could not find an authorized claim. Include the claim ID and try again.")
+
+        facts = SupportFacts(
+            claim_number=claim.claim_number,
+            status=claim.status.value,
+            fir_required=claim.fir_required,
+            fir_document_received=claim.fir_document_received,
+            approved_amount=f"{claim.approved_amount:.2f}" if claim.approved_amount is not None else None,
+            settlement_reference=claim.settlement_reference,
+        )
+        outcome = self._support.answer(claim_id=claim.id, question=question, facts=facts)
+        return SupportReply(True, outcome.answer, claim.id, claim.status, outcome.ai_backend)
 
     def get_history(self, principal: Principal, claim_id: str) -> list[HistoryEntry]:
         with self._uow_factory() as uow:

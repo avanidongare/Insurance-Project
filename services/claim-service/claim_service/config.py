@@ -28,6 +28,9 @@ class ClaimSettings(BaseServiceSettings):
     # CLM-BR-35: Claim Decision Agent backend; None -> follow ai_backend.
     decision_ai_backend: Literal["rules", "llm", "claude", "off"] | None = None
 
+    # CLM-BR-43: Customer Support Agent backend; None -> follow ai_backend.
+    support_ai_backend: Literal["rules", "llm", "claude", "off"] | None = None
+
     # FR-CLM-07 / CLM-BR-21..24: advisory RAG coverage check (retrieval in policy-service).
     coverage_check_enabled: bool = True
     coverage_top_k: int = Field(default=6, ge=1, le=12)
@@ -62,6 +65,11 @@ class ClaimSettings(BaseServiceSettings):
     @property
     def effective_decision_backend(self) -> str:
         backend = self.decision_ai_backend or self.ai_backend
+        return "claude" if backend == "llm" else backend
+
+    @property
+    def effective_support_backend(self) -> str:
+        backend = self.support_ai_backend or self.ai_backend
         return "claude" if backend == "llm" else backend
 
     consumer_queue: str = "claim-service.events"

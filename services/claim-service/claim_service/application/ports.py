@@ -9,6 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol, Self
 
+from claim_service.application.dto import SupportFacts, SupportOutcome
 from claim_service.domain.entities import (
     Claim,
     ClaimHistorySummary,
@@ -45,6 +46,12 @@ class DecisionRecommender(Protocol):
     """Advisory Claim Decision Agent (CLM-BR-31..33). Raises on any failure."""
 
     def recommend(self, facts: DecisionFacts) -> DecisionOutcome: ...
+
+
+class SupportResponder(Protocol):
+    """Customer Support Agent (CLM-BR-42..45). Falls back to rules itself; never raises for an LLM failure."""
+
+    def answer(self, *, claim_id: str, question: str, facts: SupportFacts) -> SupportOutcome: ...
 
 
 class ClaimClassifier(Protocol):

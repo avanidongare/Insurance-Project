@@ -20,6 +20,21 @@ verdict downgraded). The result is stored in `coverage_assessments` and is **sta
 `GET /api/v1/claims/{id}/coverage`, re-run with `POST` (e.g. if policy-service was down at submission).
 It never changes status or approval guards (BR-13).
 
+## Customer Support Agent (`POST /api/v1/support/chat`, CLM-BR-42…45)
+
+The application service loads the caller's claim (AR-13) and passes only its facts to the `SupportResponder` port.
+The adapter (`infrastructure/support/graph.py`) is a LangGraph workflow:
+
+```
+classify_intent ─┬─▶ rules_answer ───────────────▶ END   (rules backend)
+                 └─▶ llm_answer ─┬─▶ guard ─┬─────▶ END   (grounded LLM answer)
+                                 │          └─▶ rules_answer (status_mismatch / unsupported_number / decision_promise)
+                                 └─▶ rules_answer          (LLM failure → ai_backend = rules-fallback)
+```
+
+The LLM path uses the AI-PROV-01 provider through AI-GUARD-01 and is audited as `ai_input` (CLM-BR-40). The prompt
+is `infrastructure/support/prompt.md`.
+
 ## Lifecycle and guards
 
 ```
@@ -54,6 +69,7 @@ PYTHONPATH=services/claim-service POLICY_SERVICE_URL=http://localhost:8002 \
 | `CUSTOMER_SERVICE_URL` | `http://localhost:8001` | KYC check at submission, fail closed (CLM-BR-37); customer status for the decision (CLM-BR-31) |
 | `FRAUD_REVIEW_AMOUNT_THRESHOLD` | 100000.00 | BR-04 |
 | `AI_BACKEND` | `rules` | `claude` needs `ANTHROPIC_API_KEY`; `off` disables triage and the coverage check |
+| `SUPPORT_AI_BACKEND` | unset (→ `AI_BACKEND`) | Customer Support Agent: `rules`, `llm` (alias `claude`) or `off` (→ 503) (CLM-BR-43) |
 | `COVERAGE_CHECK_ENABLED` / `COVERAGE_TOP_K` / `COVERAGE_TIMEOUT_SECONDS` | `true` / 6 / 2 | CLM-BR-21, 24 |
 | `COVERAGE_AI_BACKEND` | unset (→ `AI_BACKEND`) | `llm` (alias `claude`) = LLM generation for the coverage check only (CLM-BR-26) |
 | `COVERAGE_AI_MODEL` / `COVERAGE_AI_EFFORT` / `COVERAGE_LLM_TIMEOUT_SECONDS` | `AI_MODEL` or `claude-opus-5-5` / `medium` / 15 | CLM-BR-26; on Foundry the model is the **deployment name** |

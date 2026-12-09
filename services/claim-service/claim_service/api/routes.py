@@ -19,6 +19,8 @@ from claim_service.api.schemas import (
     ProblemDetail,
     StatusName,
     SubmitClaimRequest,
+    SupportChatRequest,
+    SupportChatResponse,
     TransitionRequest,
 )
 from claim_service.application.dto import ClaimFilters, SubmitClaimCommand, TransitionCommand
@@ -43,11 +45,29 @@ Staff = Annotated[Principal, Depends(require_roles(Role.ADJUSTER, Role.ADMIN))]
 
 claims = APIRouter(prefix="/api/v1/claims", tags=["claims"])
 policies = APIRouter(prefix="/api/v1/policies", tags=["claims"])
+support = APIRouter(prefix="/api/v1/support", tags=["support"])
 health = APIRouter(tags=["health"])
 
 
 def _out(claim, principal: Principal) -> ClaimResponse:  # type: ignore[no-untyped-def]
     return ClaimResponse.of(claim, staff=principal.role in STAFF)
+
+
+@support.post(
+    "/chat",
+    response_model=SupportChatResponse,
+    summary="Customer support answers about an authorized claim",
+    responses=_problem(401, 403, 404, 422, 503),
+)
+def support_chat(body: SupportChatRequest, principal: Reader, service: Service) -> SupportChatResponse:
+    reply = service.support_chat(principal, body.question, body.claim_id)
+    return SupportChatResponse(
+        answered=reply.answered,
+        answer=reply.answer,
+        claim_id=reply.claim_id,
+        status=reply.status.value if reply.status else None,
+        ai_backend=reply.ai_backend,
+    )
 
 
 @claims.post(
