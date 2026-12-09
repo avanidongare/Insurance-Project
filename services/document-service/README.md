@@ -26,7 +26,7 @@ auth + claim ownership (local projection) ─▶ claim not CLOSED ─▶ size (e
 | `PENDING` | Validator unavailable — upload still accepted |
 | `NOT_REQUIRED` | `OTHER` documents |
 
-Images of documents (e.g. a JPEG licence) are `INVALID / UNREADABLE` in v1 (no OCR); an adjuster resolves them via
+JPEG/PNG documents are extracted with Tesseract OCR. OCR or extraction failure leaves the document `INVALID / UNREADABLE`; an adjuster resolves it via
 `POST /api/v1/documents/{id}/verification`.
 
 ## Run locally

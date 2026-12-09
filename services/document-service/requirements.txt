@@ -9,6 +9,10 @@ PyJWT==2.15.1
 pika==1.5.0
 python-multipart==0.0.34
 pypdf==7.2.0
+Pillow==13.0.0
+pytesseract==0.3.13
+langgraph==1.3.0
+langchain-core==1.9.2
 # skill.md AI-PROV-01: LLM backend - Claude API / Claude in Foundry / Azure OpenAI (imported only when enabled)
 anthropic==2.16.0
 openai==3.62.2

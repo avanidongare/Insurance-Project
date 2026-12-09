@@ -36,4 +36,18 @@ def test_pdf_text_extraction(pdf) -> None:  # type: ignore[no-untyped-def]
     text = extractor.extract("application/pdf", pdf(["FIR No: MH/1", "Police Station: Saket (South)"]))
     assert "FIR No: MH/1" in text and "Saket (South)" in text
     assert extractor.extract("application/pdf", b"%PDF-1.4 garbage that is not a pdf") == ""
-    assert extractor.extract("image/png", b"\x89PNG\r\n\x1a\n") == ""  # no OCR in v1
+    assert extractor.extract("image/png", b"\x89PNG\r\n\x1a\n") == ""
+
+
+def test_image_ocr_extraction() -> None:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (800, 200), "white")
+    ImageDraw.Draw(image).text((20, 70), "FIR No: MH-2026-42", fill="black")
+    import io
+
+    output = io.BytesIO()
+    image.save(output, format="JPEG")
+
+    text = PypdfTextExtractor().extract("image/jpeg", output.getvalue())
+    assert "FIR" in text and "MH-2026-42" in text
