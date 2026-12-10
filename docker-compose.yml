@@ -25,7 +25,7 @@ services:
       MESSAGING_BACKEND: rabbitmq
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@insurer.example.com}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Change-Me-12345}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin-Pass-123}
       KYC_HASH_KEY: ${KYC_HASH_KEY:-}  # CUS-BR-23: HMAC key for PAN/Aadhaar digests (>= 32 bytes; required in production)
     volumes: ["customer-data:/app/data"]
     depends_on:
