@@ -314,6 +314,8 @@ async function render() {
     if (m && (!r.roles || r.roles.includes(session.role))) { match = r; r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); }); break; }
   }
   document.querySelectorAll('.nav-item').forEach((a) => a.classList.toggle('active', !!match && a.dataset.nav === match.nav));
+  const activeNav = match && document.querySelector(`.nav-item[data-nav="${match.nav}"] span`);
+  document.getElementById('appbar-section').textContent = activeNav ? activeNav.textContent : 'SureClaim';
   const main = document.getElementById('main');
   handlers.actions = {}; handlers.forms = {};
   if (!match) { page({ title: 'Page not found' }, html`<div class="card empty"><strong>Nothing here.</strong><a href="#/">Back to overview</a></div>`); return; }
@@ -378,19 +380,32 @@ function buildShell() {
   root.innerHTML = htmlValue(html`
     <div class="app">
       <aside>
-        <div class="brand"><div class="brand-icon">${icon('shield')}</div><span>SureClaim</span></div>
+        <div class="brand"><div class="brand-icon">${icon('shield')}</div>
+          <span><span class="brand-name">SureClaim</span><span class="brand-sub">Motor Insurance</span></span></div>
         <nav aria-label="Main">
           ${navItems().map(([key, href, ic, label]) => key === 'label'
             ? html`<div class="nav-label">${href}</div>`
             : html`<a class="nav-item" data-nav="${key}" href="${href}">${icon(ic)}<span>${label}</span><b class="nav-count" data-count="${key}" hidden></b></a>`)}
         </nav>
-        <div class="side-foot">
-          <div class="who"><div class="avatar" id="who-avatar">${fmt.initials(session.email)}</div>
-            <div class="who-text"><strong id="who-name">${session.name || session.email || 'Signed in'}</strong><span>${fmt.label(session.role)}</span></div></div>
-          <button class="btn btn-secondary btn-sm" data-action="sign-out">${icon('logout')}<span>Sign out</span></button>
-        </div>
+        <div class="side-foot"><strong>${isCustomer() ? 'Customer portal' : 'Claims operations'}</strong>Need help? Use the policy assistant.</div>
       </aside>
-      <main id="main" tabindex="-1"></main>
+      <div class="shell">
+        <header class="appbar">
+          <div class="appbar-path"><span>SureClaim</span><span class="sep">/</span><strong id="appbar-section">Overview</strong></div>
+          <div class="appbar-right">
+            <span class="appbar-date">${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+            <span class="env-tag" title="Local development build">Development</span>
+            <div class="who"><div class="avatar" id="who-avatar">${fmt.initials(session.name || session.email)}</div>
+              <div class="who-text"><strong id="who-name">${session.name || session.email || 'Signed in'}</strong><span>${fmt.label(session.role)}</span></div></div>
+            <button class="btn btn-secondary btn-sm" data-action="sign-out" title="Sign out">${icon('logout')}<span>Sign out</span></button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1"></main>
+        <footer class="app-footer">
+          <span>© ${new Date().getFullYear()} SureClaim · Motor insurance policy and claims administration</span>
+          <span>AI assessments are advisory; every claim decision is made by an authorised adjuster.</span>
+        </footer>
+      </div>
     </div>`);
   shellBuilt = true;
   if (isCustomer() && !session.name) {
@@ -479,23 +494,32 @@ function renderAuth(mode = 'signin') {
   document.getElementById('root').innerHTML = htmlValue(html`
     <div class="auth">
       <section class="auth-hero">
-        <div class="brand"><div class="brand-icon">${icon('shield')}</div><span>SureClaim</span></div>
+        <div class="brand"><div class="brand-icon">${icon('shield')}</div>
+          <span><span class="brand-name">SureClaim</span><span class="brand-sub">Motor Insurance</span></span></div>
         <div>
-          <h1>Motor insurance with claims you can follow.</h1>
-          <p>Buy and renew your car or two-wheeler cover, file a claim in minutes and see every step as it happens.</p>
-          <ul><li>Instant quotes and policy purchase</li><li>Claim tracking with a full timeline</li>
-            <li>Upload FIR, licence and photos securely</li><li>Notifications at every status change</li></ul>
+          <div class="auth-kicker">Policy &amp; claims administration</div>
+          <h1>Motor insurance cover and claims, handled with care.</h1>
+          <p>Purchase and renew car or two-wheeler policies, report a claim and follow its assessment from
+            submission to settlement.</p>
+          <ul>
+            <li>Policies<span>Quotations, purchase and renewal</span></li>
+            <li>Claims<span>Submission with a full audit trail</span></li>
+            <li>Documents<span>FIR, licence and reports, verified</span></li>
+            <li>Notifications<span>Updated at every status change</span></li>
+          </ul>
         </div>
-        <span class="small" style="color:#c9c6ff">Local development build</span>
+        <div class="auth-legal"><span>© ${new Date().getFullYear()} SureClaim</span><span>Local development build</span></div>
       </section>
       <section class="auth-panel">
         <div class="auth-card">
-          <h2>${mode === 'signin' ? 'Welcome back' : 'Create your account'}</h2>
+          <h2>${mode === 'signin' ? 'Sign in to your account' : 'Open a customer account'}</h2>
+          <p class="lede">${mode === 'signin' ? 'Customers, adjusters and administrators sign in here.' : 'Register to obtain quotations, purchase cover and report claims.'}</p>
           <div class="tabs" role="tablist">
             <button class="${mode === 'signin' ? 'active' : ''}" data-action="tab" data-mode="signin" role="tab">Sign in</button>
             <button class="${mode === 'register' ? 'active' : ''}" data-action="tab" data-mode="register" role="tab">Register</button>
           </div>
           ${mode === 'signin' ? signinForm : registerForm}
+          <div class="auth-secure">${icon('shield')}<span>Sessions end automatically when your sign-in expires.</span></div>
         </div>
       </section>
     </div>`);
